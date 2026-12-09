@@ -1,27 +1,46 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { ArrowLeft, User, Phone, Calendar, Activity, Pill, ChevronRight, FileText, Leaf, Stethoscope, Save, Loader2 } from "lucide-react";
+import { ArrowLeft, User, Phone, Calendar, Activity, Pill, FileText, Leaf, Stethoscope, Save, Loader2 } from "lucide-react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
-import { usePatient, usePatientHistory } from "@/hooks/usePatient";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { usePatient, usePatientHistory, pickDefaultVisit } from "@/hooks/usePatient";
 import { usePanchakarma } from "@/hooks/usePanchakarma";
+import { useAuth } from "@/contexts/AuthContext";
+import { apiErrorMessage } from "@/lib/api";
+import { formatClinicDate } from "@/lib/clinicTime";
+import { VisitContextBar, visitLock } from "@/components/VisitContextBar";
 import { toast } from "sonner";
-import { format } from "date-fns";
 
 export default function PatientProfile() {
   const params = useParams();
+  const router = useRouter();
+  const patientId = params.id as string;
+  const { user, role, can, organization } = useAuth();
+  const tz = organization?.timezone ?? "Asia/Kolkata";
   const [activeTab, setActiveTab] = useState("overview");
-  const { patient, isLoading, error, updateModernEMR, updateAyurvedicEMR, updateDiagnosis, updatePatientInfo } = usePatient(params.id as string);
-  
+  const { patient, isLoading, error, refetch, updateModernEMR, updateAyurvedicEMR, updateDiagnosis, updatePatientInfo } = usePatient(patientId);
+
   const [historyPage, setHistoryPage] = useState(1);
-  const { history, meta: historyMeta, isLoading: isHistoryLoading } = usePatientHistory(params.id as string, historyPage, 5);
+  const { history, meta: historyMeta, isLoading: isHistoryLoading } = usePatientHistory(patientId, historyPage, 5);
   const [expandedVisitId, setExpandedVisitId] = useState<string | null>(null);
 
-  const { treatments: pkTreatments, isLoading: isPkLoading } = usePanchakarma({ patientId: params.id as string });
+  const { treatments: pkTreatments, isLoading: isPkLoading } = usePanchakarma(can("panchakarma:read") ? { patientId } : undefined, can("panchakarma:read"));
 
   const [isSaving, setIsSaving] = useState(false);
+  // The visit being documented comes from the URL (?visit=…), never "whatever is first in the list".
+  const visitParam = useSearchParams().get("visit");
+
+  const visits = useMemo(() => patient?.visits ?? [], [patient]);
+  const selectedVisit = useMemo(
+    () => (visitParam ? visits.find((v) => v.id === visitParam) ?? null : pickDefaultVisit(visits, user?.id)),
+    [visits, visitParam, user?.id],
+  );
+
+  const selectVisit = (visitId: string) => {
+    router.replace(`/dashboard/patients/${patientId}?visit=${visitId}`, { scroll: false });
+  };
 
   if (isLoading) {
     return (
@@ -34,45 +53,44 @@ export default function PatientProfile() {
   if (error || !patient) {
     return (
       <div className="flex items-center justify-center h-[calc(100vh-10rem)] text-red-500">
-        Error loading patient profile: {error || 'Patient not found'}
+        {error || "Patient not found"}
       </div>
     );
   }
 
-  const visits = patient.visits || [];
-  const latestVisit = visits[0] || {};
-  const modern = latestVisit.modernEMR || {};
-  const ayurvedic = latestVisit.ayurvedicEMR || {};
-  const diagnosis = latestVisit.diagnosis || {};
+  const canWriteEmr = can("emr:write");
+  const lock = visitLock(selectedVisit, user?.id, role);
+  const readOnly = !canWriteEmr || !selectedVisit || lock !== null;
+  const modern: Record<string, any> = selectedVisit?.modernEMR || {};
+  const ayurvedic: Record<string, any> = selectedVisit?.ayurvedicEMR || {};
+  const diagnosis: Record<string, any> = selectedVisit?.diagnosis || {};
+
+  const guard = () => {
+    if (!selectedVisit) {
+      toast.error("Select the visit you are documenting first.");
+      return false;
+    }
+    if (readOnly) {
+      toast.error("This visit is read-only for you.");
+      return false;
+    }
+    return true;
+  };
 
   const handleSaveModern = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!latestVisit.id) {
-      toast.error('No visit selected to update');
-      return;
-    }
+    if (!guard()) return;
     setIsSaving(true);
-    const formData = new FormData(e.currentTarget);
-    const data = Object.fromEntries(formData.entries());
-    
-    // Split the data!
-    const patientData = {
-      pastHistory: data.pastHistory,
-      drugHistory: data.drugHistory
-    };
-    
-    // Remove patient fields from EMR payload
+    const data: Record<string, any> = Object.fromEntries(new FormData(e.currentTarget).entries());
+    const patientData = { pastHistory: data.pastHistory, drugHistory: data.drugHistory };
     delete data.pastHistory;
     delete data.drugHistory;
-
     try {
-      await Promise.all([
-        updatePatientInfo(patientData),
-        updateModernEMR(latestVisit.id, data)
-      ]);
-      toast.success('Modern EMR & Patient Info saved successfully!');
-    } catch (error) {
-      toast.error('Failed to save Modern EMR');
+      await updateModernEMR(selectedVisit!.id, data);
+      if (can("patient:write")) await updatePatientInfo(patientData);
+      toast.success("Modern EMR saved");
+    } catch (err) {
+      toast.error(apiErrorMessage(err, "Failed to save Modern EMR"));
     } finally {
       setIsSaving(false);
     }
@@ -80,22 +98,15 @@ export default function PatientProfile() {
 
   const handleSaveAyurvedic = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!latestVisit.id) {
-      toast.error('No visit selected to update');
-      return;
-    }
+    if (!guard()) return;
     setIsSaving(true);
-    const formData = new FormData(e.currentTarget);
-    const data: Record<string, any> = Object.fromEntries(formData.entries());
-    // Convert numeric fields back to numbers for Prisma
-    if (data.vata) data.vata = Number(data.vata);
-    if (data.pitta) data.pitta = Number(data.pitta);
-    if (data.kapha) data.kapha = Number(data.kapha);
+    const data: Record<string, any> = Object.fromEntries(new FormData(e.currentTarget).entries());
+    for (const d of ["vata", "pitta", "kapha"]) if (data[d] !== undefined) data[d] = Number(data[d]);
     try {
-      await updateAyurvedicEMR(latestVisit.id, data);
-      toast.success('Ayurvedic EMR saved successfully!');
-    } catch (error) {
-      toast.error('Failed to save Ayurvedic EMR');
+      await updateAyurvedicEMR(selectedVisit!.id, data);
+      toast.success("Ayurvedic EMR saved");
+    } catch (err) {
+      toast.error(apiErrorMessage(err, "Failed to save Ayurvedic EMR"));
     } finally {
       setIsSaving(false);
     }
@@ -103,30 +114,30 @@ export default function PatientProfile() {
 
   const handleSaveDiagnosis = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!latestVisit.id) {
-      toast.error('No visit selected to update');
-      return;
-    }
+    if (!guard()) return;
     setIsSaving(true);
-    const formData = new FormData(e.currentTarget);
-    const data = Object.fromEntries(formData.entries());
+    const data = Object.fromEntries(new FormData(e.currentTarget).entries());
     try {
-      await updateDiagnosis(latestVisit.id, data);
-      toast.success('Diagnosis saved successfully!');
-    } catch (error) {
-      toast.error('Failed to save Diagnosis');
+      await updateDiagnosis(selectedVisit!.id, data);
+      toast.success("Diagnosis saved");
+    } catch (err) {
+      toast.error(apiErrorMessage(err, "Failed to save diagnosis"));
     } finally {
       setIsSaving(false);
     }
   };
 
+  const visitBar = (
+    <VisitContextBar visits={visits} selected={selectedVisit} onSelect={selectVisit} onChanged={() => refetch()} />
+  );
+
   const tabs = [
-    { id: "overview", label: "Overview & Visits", icon: User },
-    { id: "modern", label: "Modern EMR", icon: Activity },
-    { id: "ayurvedic", label: "Ayurvedic EMR", icon: Leaf },
-    { id: "diagnosis", label: "Diagnosis Plan", icon: Stethoscope },
-    { id: "panchakarma", label: "Panchakarma", icon: Activity },
-  ];
+    { id: "overview", label: "Overview & Visits", icon: User, show: true },
+    { id: "modern", label: "Modern EMR", icon: Activity, show: can("emr:read") },
+    { id: "ayurvedic", label: "Ayurvedic EMR", icon: Leaf, show: can("emr:read") },
+    { id: "diagnosis", label: "Diagnosis Plan", icon: Stethoscope, show: can("emr:read") },
+    { id: "panchakarma", label: "Panchakarma", icon: Activity, show: can("panchakarma:read") },
+  ].filter((t) => t.show);
 
   return (
     <div className="flex flex-col h-[calc(100vh-6rem)] mt-2 text-foreground">
@@ -155,11 +166,13 @@ export default function PatientProfile() {
           </div>
         </div>
         <div className="flex gap-2">
-          <Link href={`/dashboard/patients/${patient.id}/prescribe`}>
-            <button className="px-6 py-2.5 rounded-lg bg-primary text-primary-foreground text-sm font-bold shadow-sm hover:shadow-md transition-all flex items-center gap-2 cursor-pointer">
-              <Pill size={16} /> Prescribe
-            </button>
-          </Link>
+          {can("prescription:write") && selectedVisit && (
+            <Link href={`/dashboard/patients/${patient.id}/prescribe?visit=${selectedVisit.id}`}>
+              <button className="px-6 py-2.5 rounded-lg bg-primary text-primary-foreground text-sm font-bold shadow-sm hover:shadow-md transition-all flex items-center gap-2 cursor-pointer">
+                <Pill size={16} /> Prescribe
+              </button>
+            </Link>
+          )}
         </div>
       </div>
 
@@ -211,8 +224,8 @@ export default function PatientProfile() {
                         <p className="font-medium">{patient.allergies || 'No known allergies'}</p>
                       </div>
                       <div className="p-6 bg-muted/30 border border-border rounded-xl">
-                        <h3 className="font-bold text-muted-foreground mb-2 uppercase text-sm tracking-wider">Quick Note</h3>
-                        <p className="font-medium text-sm">Patient needs regular follow-up.</p>
+                        <h3 className="font-bold text-muted-foreground mb-2 uppercase text-sm tracking-wider">Past History</h3>
+                        <p className="font-medium text-sm whitespace-pre-line">{patient.pastHistory || 'Not recorded'}</p>
                       </div>
                     </div>
 
@@ -239,7 +252,7 @@ export default function PatientProfile() {
                                     <p className="text-sm text-muted-foreground font-medium mt-0.5">Consulted {visit.doctor}</p>
                                   </div>
                                   <span className="text-xs font-bold bg-muted px-2.5 py-1 rounded-md text-foreground border border-border">
-                                    {new Date(visit.date).toLocaleDateString()}
+                                    {formatClinicDate(visit.date, tz)}
                                   </span>
                                 </div>
                               </div>
@@ -276,9 +289,9 @@ export default function PatientProfile() {
                                         <div className="flex items-center gap-2">
                                           <Pill size={14} /> Issued Prescription
                                         </div>
-                                        <Link href={`/dashboard/patients/${patient.id}/prescribe`}>
+                                        <Link href={`/dashboard/patients/${patient.id}/prescribe?visit=${visit.id}`}>
                                           <button className="text-xs font-bold px-3 py-1.5 bg-primary text-primary-foreground rounded-lg hover:shadow-md transition-all cursor-pointer">
-                                            Edit / Print
+                                            {visit.prescription.status === "Dispensed" ? "View / Print" : "Edit / Print"}
                                           </button>
                                         </Link>
                                       </div>
@@ -366,7 +379,7 @@ export default function PatientProfile() {
               {activeTab === "modern" && (
                 <motion.form
                   onSubmit={handleSaveModern}
-                  key="modern"
+                  key={`modern-${selectedVisit?.id ?? "none"}`}
                   initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -10 }}
@@ -375,10 +388,12 @@ export default function PatientProfile() {
                 >
                   <div className="flex justify-between items-center border-b border-border pb-2 mb-6">
                     <h2 className="text-2xl font-bold">Modern Master EMR</h2>
-                    <button type="submit" disabled={isSaving} className="text-sm bg-primary/10 text-primary px-3 py-1.5 rounded-lg font-bold flex items-center gap-2 hover:bg-primary hover:text-primary-foreground transition-colors cursor-pointer disabled:opacity-50">
+                    <button type="submit" disabled={isSaving || readOnly} className="text-sm bg-primary/10 text-primary px-3 py-1.5 rounded-lg font-bold flex items-center gap-2 hover:bg-primary hover:text-primary-foreground transition-colors cursor-pointer disabled:opacity-50">
                       {isSaving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14}/>} Save Updates
                     </button>
                   </div>
+                  {visitBar}
+                  <fieldset disabled={readOnly} className="contents disabled:opacity-70">
                   <div className="space-y-6">
                       <div className="space-y-2">
                         <label className="text-sm font-bold uppercase tracking-wider text-muted-foreground">Chief Complaints (with duration)</label>
@@ -412,6 +427,7 @@ export default function PatientProfile() {
                         <textarea name="investigations" defaultValue={modern.investigations} className="w-full h-24 p-4 bg-background border border-border rounded-xl focus:ring-2 focus:ring-primary/20 resize-none" />
                       </div>
                   </div>
+                  </fieldset>
                 </motion.form>
               )}
 
@@ -419,7 +435,7 @@ export default function PatientProfile() {
               {activeTab === "ayurvedic" && (
                 <motion.form
                   onSubmit={handleSaveAyurvedic}
-                  key="ayurvedic"
+                  key={`ayurvedic-${selectedVisit?.id ?? "none"}`}
                   initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -10 }}
@@ -428,10 +444,12 @@ export default function PatientProfile() {
                 >
                   <div className="flex justify-between items-center border-b border-border pb-2 mb-6">
                     <h2 className="text-2xl font-bold">Ayurvedic Master EMR</h2>
-                    <button type="submit" disabled={isSaving} className="text-sm bg-primary/10 text-primary px-3 py-1.5 rounded-lg font-bold flex items-center gap-2 hover:bg-primary hover:text-primary-foreground transition-colors cursor-pointer disabled:opacity-50">
+                    <button type="submit" disabled={isSaving || readOnly} className="text-sm bg-primary/10 text-primary px-3 py-1.5 rounded-lg font-bold flex items-center gap-2 hover:bg-primary hover:text-primary-foreground transition-colors cursor-pointer disabled:opacity-50">
                       {isSaving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14}/>} Save Updates
                     </button>
                   </div>
+                  {visitBar}
+                  <fieldset disabled={readOnly} className="contents disabled:opacity-70">
                     
                     {/* Dosha Assessment */}
                     <div className="mb-8 p-6 bg-muted/20 border border-border rounded-2xl">
@@ -513,6 +531,7 @@ export default function PatientProfile() {
                         </div>
                       </div>
                     </div>
+                  </fieldset>
                 </motion.form>
               )}
 
@@ -520,7 +539,7 @@ export default function PatientProfile() {
               {activeTab === "diagnosis" && (
                 <motion.form
                   onSubmit={handleSaveDiagnosis}
-                  key="diagnosis"
+                  key={`diagnosis-${selectedVisit?.id ?? "none"}`}
                   initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -10 }}
@@ -529,10 +548,12 @@ export default function PatientProfile() {
                 >
                   <div className="flex justify-between items-center border-b border-border pb-2 mb-6">
                     <h2 className="text-2xl font-bold">Diagnosis & Treatment Plan</h2>
-                    <button type="submit" disabled={isSaving} className="text-sm bg-primary/10 text-primary px-3 py-1.5 rounded-lg font-bold flex items-center gap-2 hover:bg-primary hover:text-primary-foreground transition-colors cursor-pointer disabled:opacity-50">
+                    <button type="submit" disabled={isSaving || readOnly} className="text-sm bg-primary/10 text-primary px-3 py-1.5 rounded-lg font-bold flex items-center gap-2 hover:bg-primary hover:text-primary-foreground transition-colors cursor-pointer disabled:opacity-50">
                       {isSaving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14}/>} Save Updates
                     </button>
                   </div>
+                  {visitBar}
+                  <fieldset disabled={readOnly} className="contents disabled:opacity-70">
                     <div className="space-y-6">
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                         <div className="space-y-2">
@@ -555,6 +576,7 @@ export default function PatientProfile() {
                         <textarea name="chikitsa" defaultValue={diagnosis.chikitsa} className="w-full h-40 p-4 bg-background border border-emerald-500/30 rounded-xl focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 resize-none text-emerald-900 dark:text-emerald-100 bg-emerald-50/30 dark:bg-emerald-950/20" />
                       </div>
                     </div>
+                  </fieldset>
                 </motion.form>
               )}
 
@@ -590,7 +612,7 @@ export default function PatientProfile() {
                               <div>
                                 <h3 className="font-bold text-lg text-foreground">{treatment.name}</h3>
                                 <p className="text-sm text-muted-foreground mt-1">
-                                  {treatment.startDate ? format(new Date(treatment.startDate), 'MMM d, yyyy') : 'No Date'} • {treatment.totalDays} Days
+                                  {treatment.startDate ? formatClinicDate(treatment.startDate, 'UTC') : 'No start date'} • {treatment.totalDays} Days
                                 </p>
                               </div>
                               <span className={`px-2.5 py-1 text-xs font-semibold rounded-full ${

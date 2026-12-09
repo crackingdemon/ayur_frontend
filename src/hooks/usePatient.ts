@@ -1,6 +1,13 @@
-import { useState, useEffect } from 'react';
 import useSWR from 'swr';
 import { api } from '../lib/api';
+import type { Visit } from '../types';
+
+export interface PatientVisit extends Visit {
+  modernEMR?: Record<string, any> | null;
+  ayurvedicEMR?: Record<string, any> | null;
+  diagnosis?: Record<string, any> | null;
+  prescription?: { id: string; status: string } | null;
+}
 
 export interface PatientProfileData {
   id: string;
@@ -14,107 +21,59 @@ export interface PatientProfileData {
   drugHistory: string | null;
   personalHistory: string | null;
   familyHistory: string | null;
-  visits: Array<{
-    id: string;
-    date: string;
-    doctor: string;
-    reason: string;
-    status: string;
-    modernEMR: any;
-    ayurvedicEMR: any;
-    diagnosis: any;
-  }>;
+  /** Newest first. EMR fields are only present for roles with emr:read. */
+  visits: PatientVisit[];
 }
 
+/** The API rejects with the server's error (locked visit, not assigned, …); callers show it. */
 export function usePatient(patientId: string) {
-  const [patient, setPatient] = useState<PatientProfileData | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  const fetchPatient = async () => {
-    if (!patientId) return;
-    setIsLoading(true);
-    try {
-      const response = await api.get(`/patients/${patientId}`);
-      setPatient(response.data);
-      setError(null);
-    } catch (err: any) {
-      setError(err.message || 'Failed to fetch patient profile');
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchPatient();
-  }, [patientId]);
-
-  const updateModernEMR = async (visitId: string, data: any) => {
-    if (!patientId || !visitId) return;
-    try {
-      await api.put(`/patients/${patientId}/visits/${visitId}/modern-emr`, data);
-      await fetchPatient(); // Refresh data
-    } catch (err) {
-      console.error('Failed to update Modern EMR', err);
-      throw err;
-    }
-  };
-
-  const updateAyurvedicEMR = async (visitId: string, data: any) => {
-    if (!patientId || !visitId) return;
-    try {
-      await api.put(`/patients/${patientId}/visits/${visitId}/ayurvedic-emr`, data);
-      await fetchPatient(); // Refresh data
-    } catch (err) {
-      console.error('Failed to update Ayurvedic EMR', err);
-      throw err;
-    }
-  };
-
-  const updateDiagnosis = async (visitId: string, data: any) => {
-    if (!patientId || !visitId) return;
-    try {
-      await api.put(`/patients/${patientId}/visits/${visitId}/diagnosis`, data);
-      await fetchPatient(); // Refresh data
-    } catch (err) {
-      console.error('Failed to update Diagnosis', err);
-      throw err;
-    }
-  };
-
-  const updatePatientInfo = async (data: any) => {
-    if (!patientId) return;
-    try {
-      await api.put(`/patients/${patientId}`, data);
-      await fetchPatient(); // Refresh data
-    } catch (err) {
-      console.error('Failed to update Patient Info', err);
-      throw err;
-    }
-  };
-
-  return {
-    patient,
-    isLoading,
-    error,
-    refetch: fetchPatient,
-    updateModernEMR,
-    updateAyurvedicEMR,
-    updateDiagnosis,
-    updatePatientInfo
-  };
-}
-
-export function usePatientHistory(patientId: string, page: number = 1, limit: number = 5) {
-  const { data, error, isLoading } = useSWR(
-    patientId ? `/patients/${patientId}/history?page=${page}&limit=${limit}` : null,
-    (url) => api.get(url).then(res => res.data)
+  const { data, error, isLoading, mutate } = useSWR<PatientProfileData>(patientId ? `/patients/${patientId}` : null, (url: string) =>
+    api.get(url).then((r) => r.data),
   );
 
+  const put = async (path: string, body: unknown) => {
+    await api.put(`/patients/${patientId}${path}`, body);
+    await mutate();
+  };
+
+  return {
+    patient: data ?? null,
+    isLoading,
+    error: error ? (error?.response?.status === 404 ? 'Patient not found' : 'Failed to load patient') : null,
+    refetch: mutate,
+    updateModernEMR: (visitId: string, body: Record<string, unknown>) => put(`/visits/${visitId}/modern-emr`, body),
+    updateAyurvedicEMR: (visitId: string, body: Record<string, unknown>) => put(`/visits/${visitId}/ayurvedic-emr`, body),
+    updateDiagnosis: (visitId: string, body: Record<string, unknown>) => put(`/visits/${visitId}/diagnosis`, body),
+    updatePatientInfo: (body: Record<string, unknown>) => put('', body),
+  };
+}
+
+export function usePatientHistory(patientId: string, page = 1, limit = 5) {
+  const { data, error, isLoading } = useSWR(patientId ? `/patients/${patientId}/history?page=${page}&limit=${limit}` : null, (url: string) =>
+    api.get(url).then((res) => res.data),
+  );
   return {
     history: data?.data || [],
-    meta: data?.meta || { total: 0, page: 1, limit: 5, totalPages: 0 },
+    meta: data?.meta || { total: 0, page: 1, limit, totalPages: 0 },
     isLoading,
-    isError: error
+    isError: error,
   };
+}
+
+/**
+ * Which visit to open when the URL does not say: the visit in consultation
+ * (mine first), else today's open visit, else the most recent PAST visit.
+ * A future appointment is never picked by default.
+ */
+export function pickDefaultVisit<T extends Visit>(visits: T[], userId: string | undefined, now = Date.now()): T | null {
+  const inConsult = visits.filter((v) => v.status === 'In Consultation');
+  const mine = inConsult.find((v) => v.doctorId === userId);
+  if (mine) return mine;
+  if (inConsult[0]) return inConsult[0];
+  const startOfToday = new Date(now);
+  startOfToday.setHours(0, 0, 0, 0);
+  const endOfToday = startOfToday.getTime() + 24 * 3600 * 1000;
+  const today = visits.find((v) => ['Waiting', 'Scheduled'].includes(v.status) && new Date(v.date).getTime() >= startOfToday.getTime() && new Date(v.date).getTime() < endOfToday);
+  if (today) return today;
+  return visits.find((v) => new Date(v.date).getTime() <= now && v.status !== 'Cancelled') ?? null;
 }

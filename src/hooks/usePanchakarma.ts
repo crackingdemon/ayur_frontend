@@ -31,7 +31,7 @@ export interface PanchakarmaTreatment {
   days: PanchakarmaDay[];
 }
 
-export function usePanchakarma(filters?: { status?: string, patientId?: string, facilityId?: string }) {
+export function usePanchakarma(filters?: { status?: string, patientId?: string, facilityId?: string }, enabled = true) {
   const query = new URLSearchParams();
   if (filters?.status) query.append('status', filters.status);
   if (filters?.patientId) query.append('patientId', filters.patientId);
@@ -40,7 +40,7 @@ export function usePanchakarma(filters?: { status?: string, patientId?: string, 
   const queryString = query.toString();
   const url = queryString ? `/panchakarma?${queryString}` : '/panchakarma';
 
-  const { data, error, isLoading, mutate } = useSWR<PanchakarmaTreatment[]>(url, fetcher);
+  const { data, error, isLoading, mutate } = useSWR<PanchakarmaTreatment[]>(enabled ? url : null, fetcher);
 
   return {
     treatments: data || [],

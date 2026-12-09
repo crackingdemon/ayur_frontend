@@ -4,24 +4,30 @@ import { motion } from "framer-motion";
 import { Search, Plus, User, FileText, ChevronRight, Loader2, Users } from "lucide-react";
 import Link from "next/link";
 import { usePatients } from "@/hooks/usePatients";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useAuth } from "@/contexts/AuthContext";
+import { formatClinicDate } from "@/lib/clinicTime";
 import { AddPatientModal } from "@/components/forms/AddPatientModal";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Button } from "@/components/ui/Button";
 
 export default function PatientsDirectory() {
+  const { can, organization } = useAuth();
+  const tz = organization?.timezone ?? "Asia/Kolkata";
+  const canAdd = can("patient:write");
   const [page, setPage] = useState(1);
   const limit = 10;
-  const { patients, meta, isLoading, isError: error } = usePatients(undefined, page, limit);
+  const [searchTerm, setSearchTerm] = useState("");
+  const [search, setSearch] = useState("");
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setSearch(searchTerm.trim());
+      setPage(1);
+    }, 400);
+    return () => clearTimeout(t);
+  }, [searchTerm]);
+  const { patients, meta, isLoading, isError: error } = usePatients(search || undefined, page, limit);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
-
-  if (isLoading) {
-    return (
-      <div className="flex items-center justify-center h-[calc(100vh-10rem)]">
-        <Loader2 className="w-8 h-8 animate-spin text-primary" />
-      </div>
-    );
-  }
 
   if (error) {
     return (
@@ -42,9 +48,11 @@ export default function PatientsDirectory() {
           <h1 className="text-3xl font-bold mb-1 tracking-tight">Patient Directory</h1>
           <p className="text-muted-foreground text-sm font-medium">Manage and view patient medical records.</p>
         </div>
-        <Button onClick={() => setIsAddModalOpen(true)} className="flex items-center gap-2">
-          <Plus size={18} /> Add New Patient
-        </Button>
+        {canAdd && (
+          <Button onClick={() => setIsAddModalOpen(true)} className="flex items-center gap-2">
+            <Plus size={18} /> Add New Patient
+          </Button>
+        )}
       </motion.div>
 
       <motion.div
@@ -60,21 +68,22 @@ export default function PatientsDirectory() {
             </div>
             <input 
               type="text" 
-              placeholder="Search patients by name, phone, or ID..."
+              value={searchTerm}
+              maxLength={100}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder="Search patients by name or phone..."
               className="w-full pl-10 pr-4 py-2.5 bg-background border border-border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all text-sm"
             />
           </div>
-          <button className="px-4 py-2.5 bg-muted text-foreground font-semibold border border-border rounded-lg hover:bg-muted/80 transition-colors cursor-pointer text-sm">
-            Filters
-          </button>
+          {isLoading && <Loader2 className="w-5 h-5 animate-spin text-primary self-center" />}
         </div>
 
-        {patients.length === 0 ? (
+        {patients.length === 0 && !isLoading ? (
           <EmptyState 
             icon={Users} 
             title="No patients found" 
             description="Your clinic currently has no registered patients. Add a new patient to get started."
-            action={<Button onClick={() => setIsAddModalOpen(true)}>Add First Patient</Button>}
+            action={canAdd && !search ? <Button onClick={() => setIsAddModalOpen(true)}>Add First Patient</Button> : undefined}
           />
         ) : (
           <>
@@ -113,7 +122,7 @@ export default function PatientsDirectory() {
                           <p className="text-sm font-medium mt-0.5">{latestVisit?.reason || 'No visits yet'}</p>
                         </td>
                         <td className="py-4">
-                          <span className="text-sm font-medium">{latestVisit ? new Date(latestVisit.date).toLocaleDateString() : 'N/A'}</span>
+                          <span className="text-sm font-medium">{latestVisit ? formatClinicDate(latestVisit.date, tz) : 'N/A'}</span>
                         </td>
                         <td className="py-4 text-right pr-4">
                           <Link href={`/dashboard/patients/${patient.id}`}>

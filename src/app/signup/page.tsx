@@ -5,8 +5,8 @@ import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import Link from "next/link";
 import { Stethoscope, Building2, User, Mail, Lock, ArrowRight, Loader2, Sparkles, Database } from "lucide-react";
-import { api } from "@/lib/api";
-import { useAuth } from "@/contexts/AuthContext";
+import { api, apiErrorMessage } from "@/lib/api";
+import { useAuth, type Me } from "@/contexts/AuthContext";
 import { toast } from "sonner";
 
 export default function SignupPage() {
@@ -30,14 +30,12 @@ export default function SignupPage() {
     setIsLoading(true);
 
     try {
-      const response = await api.post('/auth/signup', formData);
-      const { user, organization } = response.data;
-      
-      login(user, organization);
+      const response = await api.post<Me>('/auth/signup', formData);
+      login(response.data);
       toast.success("Welcome to Vaidya OS! Your isolated workspace is ready.");
       router.push('/dashboard');
-    } catch (error: any) {
-      toast.error(error.response?.data?.error || "Signup failed. Please try again.");
+    } catch (error) {
+      toast.error(apiErrorMessage(error, "Signup failed. Please try again."));
     } finally {
       setIsLoading(false);
     }
@@ -72,7 +70,7 @@ export default function SignupPage() {
               A secure, isolated home for <span className="text-transparent bg-clip-text bg-gradient-to-r from-emerald-500 to-blue-500">your patients.</span>
             </h1>
             <p className="text-lg text-muted-foreground font-medium leading-relaxed">
-              Every clinic gets an independently isolated database instance. Your patient records, inventory, and prescriptions are 100% private.
+              Every clinic&apos;s data is strictly isolated from every other clinic. Your patient records, inventory, and prescriptions stay private to your team.
             </p>
           </motion.div>
         </div>
@@ -176,7 +174,7 @@ export default function SignupPage() {
                   type="password"
                   name="password"
                   required
-                  minLength={6}
+                  minLength={8}
                   value={formData.password}
                   onChange={handleChange}
                   placeholder="Create a Password"

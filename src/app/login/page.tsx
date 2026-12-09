@@ -1,11 +1,11 @@
 "use client";
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { ArrowRight, Lock, Mail, Loader2, Sparkles, LogIn } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { api } from '@/lib/api';
-import { useAuth } from '@/contexts/AuthContext';
+import { api, apiErrorMessage } from '@/lib/api';
+import { useAuth, type Me } from '@/contexts/AuthContext';
 import { toast } from 'sonner';
 import Link from 'next/link';
 
@@ -16,19 +16,23 @@ export default function LoginPage() {
   const router = useRouter();
   const { login } = useAuth();
 
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('expired')) {
+      toast.info('Your session ended. Please log in again.');
+    }
+  }, []);
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsLoading(true);
 
     try {
-      const response = await api.post('/auth/login', { email, password });
-      const { user, organization } = response.data;
-      
-      login(user, organization);
-      toast.success(`Welcome back to ${organization.name}!`);
+      const response = await api.post<Me>('/auth/login', { email, password });
+      login(response.data);
+      toast.success(`Welcome back to ${response.data.organization.name}!`);
       router.push('/dashboard');
-    } catch (error: any) {
-      toast.error(error.response?.data?.error || "Login failed. Please check your credentials.");
+    } catch (error) {
+      toast.error(apiErrorMessage(error, "Login failed. Please check your credentials."));
     } finally {
       setIsLoading(false);
     }
@@ -142,7 +146,7 @@ export default function LoginPage() {
             </form>
 
             <p className="text-center text-sm font-medium text-muted-foreground mt-8">
-                Don't have a workspace yet?{" "}
+                Don&apos;t have a workspace yet?{" "}
                 <Link href="/signup" className="text-foreground hover:text-emerald-500 hover:underline font-bold transition-colors">
                   Create an organization
                 </Link>

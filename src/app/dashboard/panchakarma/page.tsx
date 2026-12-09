@@ -4,15 +4,21 @@ import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Search, Filter, Activity, CheckCircle2, Circle, Clock, ChevronDown, CalendarDays, X } from "lucide-react";
 import { usePanchakarma, PanchakarmaTreatment } from "@/hooks/usePanchakarma";
-import { api } from "@/lib/api";
+import { api, apiErrorMessage } from "@/lib/api";
+import { useAuth } from "@/contexts/AuthContext";
+import { formatClinicDate } from "@/lib/clinicTime";
 import { toast } from "sonner";
-import { format } from "date-fns";
 
 export default function PanchakarmaDirectory() {
-  const [filter, setFilter] = useState<'Active' | 'Completed' | 'All'>('Active');
+  const [filter, setFilter] = useState<'Active' | 'Completed' | 'Cancelled' | 'All'>('Active');
   const [searchQuery, setSearchQuery] = useState("");
   const { treatments, isLoading, mutate } = usePanchakarma({ status: filter === 'All' ? undefined : filter });
-  const [selectedTreatment, setSelectedTreatment] = useState<PanchakarmaTreatment | null>(null);
+  const { organization } = useAuth();
+  const tz = organization?.timezone ?? "Asia/Kolkata";
+  // Track the id, and read the treatment from the refreshed list, so the panel never shows stale days.
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selectedTreatment = treatments.find((t) => t.id === selectedId) ?? null;
+  const setSelectedTreatment = (t: PanchakarmaTreatment | null) => setSelectedId(t?.id ?? null);
 
   const filteredTreatments = treatments.filter(t => 
     t.patient.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -42,11 +48,12 @@ export default function PanchakarmaDirectory() {
             </div>
             <select 
               value={filter}
-              onChange={(e) => setFilter(e.target.value as any)}
+              onChange={(e) => setFilter(e.target.value as typeof filter)}
               className="px-4 py-2 bg-background border border-border rounded-lg text-sm font-medium focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary cursor-pointer"
             >
               <option value="Active">Active</option>
               <option value="Completed">Completed</option>
+              <option value="Cancelled">Cancelled</option>
               <option value="All">All Treatments</option>
             </select>
           </div>
@@ -91,6 +98,7 @@ export default function PanchakarmaDirectory() {
 }
 
 function TreatmentCard({ treatment, onClick }: { treatment: PanchakarmaTreatment, onClick: () => void }) {
+  const tz = useAuth().organization?.timezone ?? "Asia/Kolkata";
   const completedDays = treatment.days.filter(d => d.status === 'Completed').length;
   const progress = Math.round((completedDays / treatment.totalDays) * 100);
 
@@ -120,7 +128,7 @@ function TreatmentCard({ treatment, onClick }: { treatment: PanchakarmaTreatment
         <div className="flex items-center gap-4 text-sm text-muted-foreground">
           <div className="flex items-center gap-1.5">
             <CalendarDays className="w-4 h-4" />
-            <span>{treatment.startDate ? format(new Date(treatment.startDate), 'MMM d, yyyy') : 'No date'}</span>
+            <span>{treatment.startDate ? formatClinicDate(treatment.startDate, tz) : 'No date'}</span>
           </div>
           <div className="flex items-center gap-1.5">
             <Activity className="w-4 h-4" />
@@ -146,31 +154,40 @@ function TreatmentCard({ treatment, onClick }: { treatment: PanchakarmaTreatment
 }
 
 function TreatmentPanel({ treatment, onClose, onUpdate }: { treatment: PanchakarmaTreatment, onClose: () => void, onUpdate: () => void }) {
+  const { can } = useAuth();
   const [updating, setUpdating] = useState<string | null>(null);
+  // Days can only change while the treatment is running, and only with write permission (the server enforces both).
+  const editable = can("panchakarma:write") && treatment.status === "Active";
 
-  const toggleDayStatus = async (dayId: string, currentStatus: string) => {
+  const setDayStatus = async (dayId: string, status: "Pending" | "Completed" | "Missed") => {
     try {
       setUpdating(dayId);
-      const newStatus = currentStatus === 'Completed' ? 'Pending' : 'Completed';
-      await api.put(`/panchakarma/${treatment.id}/day/${dayId}`, { status: newStatus });
-      toast.success(`Day marked as ${newStatus}`);
+      await api.put(`/panchakarma/${treatment.id}/day/${dayId}`, { status });
+      toast.success(`Day marked ${status}`);
       onUpdate();
     } catch (error) {
-      toast.error("Failed to update day status");
+      toast.error(apiErrorMessage(error, "Failed to update the day"));
     } finally {
       setUpdating(null);
     }
   };
 
-  const markTreatmentComplete = async () => {
-    if (!confirm("Are you sure you want to mark this entire treatment as completed?")) return;
+  const toggleDayStatus = (dayId: string, currentStatus: string) => setDayStatus(dayId, currentStatus === "Completed" ? "Pending" : "Completed");
+
+  const closeTreatment = async (action: "complete" | "cancel") => {
+    const pending = treatment.days.filter((d) => d.status === "Pending").length;
+    const question =
+      action === "complete"
+        ? `Mark this treatment as completed?${pending ? ` ${pending} day(s) are still pending.` : ""}`
+        : "Cancel this treatment? Its days can no longer be updated.";
+    if (!confirm(question)) return;
     try {
-      await api.post(`/panchakarma/${treatment.id}/complete`, {});
-      toast.success("Treatment completed!");
+      await api.post(`/panchakarma/${treatment.id}/${action}`, {});
+      toast.success(action === "complete" ? "Treatment completed" : "Treatment cancelled");
       onUpdate();
       onClose();
     } catch (error) {
-      toast.error("Failed to complete treatment");
+      toast.error(apiErrorMessage(error, `Failed to ${action} the treatment`));
     }
   };
 
@@ -206,13 +223,21 @@ function TreatmentPanel({ treatment, onClose, onUpdate }: { treatment: Panchakar
               <p className="text-sm font-medium text-primary">Treatment Status</p>
               <p className="text-2xl font-bold text-foreground mt-1">{treatment.status}</p>
             </div>
-            {treatment.status === 'Active' && (
-              <button 
-                onClick={markTreatmentComplete}
-                className="px-4 py-2 bg-primary text-primary-foreground rounded-lg text-sm font-medium hover:bg-primary/90 transition-colors shadow-sm"
-              >
-                Mark Complete
-              </button>
+            {editable && (
+              <div className="flex gap-2">
+                <button
+                  onClick={() => closeTreatment("cancel")}
+                  className="px-3 py-2 border border-border text-red-600 rounded-lg text-sm font-medium hover:bg-red-500/10 transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={() => closeTreatment("complete")}
+                  className="px-4 py-2 bg-primary text-primary-foreground rounded-lg text-sm font-medium hover:bg-primary/90 transition-colors shadow-sm"
+                >
+                  Mark Complete
+                </button>
+              </div>
             )}
           </div>
 
@@ -234,7 +259,8 @@ function TreatmentPanel({ treatment, onClose, onUpdate }: { treatment: Panchakar
                   >
                     <button 
                       onClick={() => toggleDayStatus(day.id, day.status)}
-                      disabled={isUpdating}
+                      disabled={isUpdating || !editable}
+                      aria-label={isCompleted ? `Mark day ${day.dayNumber} pending` : `Mark day ${day.dayNumber} completed`}
                       className="mt-1 text-primary focus:outline-none transition-transform hover:scale-110 disabled:opacity-50"
                     >
                       {isUpdating ? (
@@ -250,8 +276,20 @@ function TreatmentPanel({ treatment, onClose, onUpdate }: { treatment: Panchakar
                         <span className={`font-semibold text-sm ${isCompleted ? 'text-muted-foreground line-through' : 'text-foreground'}`}>
                           Day {day.dayNumber}
                         </span>
-                        <span className="text-xs font-medium px-2 py-0.5 rounded-md bg-secondary text-secondary-foreground">
-                          {day.status}
+                        <span className="flex items-center gap-2">
+                          {editable && day.status === "Pending" && (
+                            <button type="button" disabled={isUpdating} onClick={() => setDayStatus(day.id, "Missed")} className="text-xs text-amber-700 underline disabled:opacity-50">
+                              Missed
+                            </button>
+                          )}
+                          {editable && day.status === "Missed" && (
+                            <button type="button" disabled={isUpdating} onClick={() => setDayStatus(day.id, "Pending")} className="text-xs text-muted-foreground underline disabled:opacity-50">
+                              Undo
+                            </button>
+                          )}
+                          <span className={`text-xs font-medium px-2 py-0.5 rounded-md ${day.status === "Missed" ? "bg-amber-500/10 text-amber-700" : "bg-secondary text-secondary-foreground"}`}>
+                            {day.status}
+                          </span>
                         </span>
                       </div>
                       {day.notes ? (

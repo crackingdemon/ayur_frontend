@@ -1,24 +1,26 @@
 import useSWR from 'swr';
-import { api } from '@/lib/api';
 import { useState } from 'react';
 import { toast } from 'sonner';
+import { api, apiErrorMessage } from '@/lib/api';
+import { useAuth, type FacilitySummary } from '@/contexts/AuthContext';
 
-export const fetcher = (url: string) => api.get(url).then(res => res.data);
+export const fetcher = (url: string) => api.get(url).then((res) => res.data);
 
+/** Branches this user can access (ADMINs: all branches of the clinic). */
 export function useFacilities() {
-  const { data: facilities, error, isLoading, mutate } = useSWR('/facilities', fetcher);
-  
+  const { data: facilities, error, isLoading, mutate } = useSWR<FacilitySummary[]>('/facilities', fetcher);
+  const { refresh, setActiveFacility } = useAuth();
   const [isCreating, setIsCreating] = useState(false);
 
-  const createFacility = async (data: { name: string; type?: string; address?: string }) => {
+  const createFacility = async (data: { name: string; type?: string; address?: string; phone?: string }) => {
     setIsCreating(true);
     try {
       await api.post('/facilities', data);
-      toast.success('Facility created successfully');
-      mutate();
+      toast.success('Branch created');
+      await Promise.all([mutate(), refresh()]);
       return true;
-    } catch (err: any) {
-      toast.error(err.response?.data?.error || 'Failed to create facility');
+    } catch (err) {
+      toast.error(apiErrorMessage(err, 'Failed to create branch'));
       return false;
     } finally {
       setIsCreating(false);
@@ -27,27 +29,11 @@ export function useFacilities() {
 
   const switchFacility = async (facilityId: string) => {
     try {
-      if (facilityId === 'all') {
-        localStorage.removeItem('vaidyaos_facility');
-        window.location.reload();
-        return;
-      }
-      
-      await api.post('/facilities/switch', { facilityId });
-      localStorage.setItem('vaidyaos_facility', facilityId);
-      // Force a full reload to clear all cached SWR data and re-fetch for new facility
-      window.location.reload();
-    } catch (err: any) {
-      toast.error('Failed to switch facility');
+      await setActiveFacility(facilityId === 'all' ? null : facilityId);
+    } catch (err) {
+      toast.error(apiErrorMessage(err, 'Failed to switch branch'));
     }
   };
 
-  return {
-    facilities: facilities || [],
-    isLoading,
-    isError: error,
-    createFacility,
-    isCreating,
-    switchFacility
-  };
+  return { facilities: facilities || [], isLoading, isError: error, createFacility, isCreating, switchFacility };
 }

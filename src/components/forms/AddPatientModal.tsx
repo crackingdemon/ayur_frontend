@@ -4,19 +4,29 @@ import { X } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
-import { api } from '@/lib/api';
+import { api, apiErrorMessage } from '@/lib/api';
 import { toast } from 'sonner';
 import { Button } from '../ui/Button';
 import { usePatients } from '@/hooks/usePatients';
 
+// Mirrors the server schema (POST /patients): unknown fields are rejected there.
 const patientSchema = z.object({
-  name: z.string().min(1, "Name is required"),
-  age: z.coerce.number().positive("Age must be positive"),
-  gender: z.string().min(1, "Gender is required"),
-  phone: z.string().min(10, "Valid phone is required"),
+  name: z.string().trim().min(1, "Name is required").max(120),
+  // An empty box must not silently become age 0.
+  age: z.preprocess(
+    (v) => (v === "" || v === null || v === undefined ? undefined : Number(v)),
+    z.number({ required_error: "Age is required", invalid_type_error: "Age is required" }).int("Whole years only").min(0, "Age cannot be negative").max(150, "Check the age"),
+  ),
+  gender: z.string().trim().min(1, "Gender is required").max(30),
+  phone: z
+    .string()
+    .trim()
+    .max(30)
+    .refine((v) => v.replace(/\D/g, "").length >= 10, "Enter a valid phone number"),
 });
 
-type PatientFormValues = z.infer<typeof patientSchema>;
+type PatientFormInput = z.input<typeof patientSchema>;
+type PatientFormValues = z.output<typeof patientSchema>;
 
 interface AddPatientModalProps {
   isOpen: boolean;
@@ -25,7 +35,7 @@ interface AddPatientModalProps {
 
 export function AddPatientModal({ isOpen, onClose }: AddPatientModalProps) {
   const { mutate } = usePatients();
-  const { register, handleSubmit, formState: { errors, isSubmitting }, reset } = useForm<PatientFormValues>({
+  const { register, handleSubmit, formState: { errors, isSubmitting }, reset } = useForm<PatientFormInput, unknown, PatientFormValues>({
     resolver: zodResolver(patientSchema)
   });
 
@@ -36,8 +46,8 @@ export function AddPatientModal({ isOpen, onClose }: AddPatientModalProps) {
       mutate();
       reset();
       onClose();
-    } catch (error: any) {
-      toast.error(error.response?.data?.error || "Failed to create patient");
+    } catch (error) {
+      toast.error(apiErrorMessage(error, "Failed to create patient"));
     }
   };
 

@@ -1,158 +1,188 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { motion } from "framer-motion";
-import { ArrowLeft, User, Search, Phone, Calendar as CalendarIcon, Clock, AlignLeft, CheckCircle, Loader2, X, Building2 } from "lucide-react";
+import { ArrowLeft, User, Search, Phone, Calendar as CalendarIcon, Clock, AlignLeft, CheckCircle, Loader2, X, Building2, AlertTriangle, Inbox } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { api } from "@/lib/api";
+import { api, apiErrorBody, apiErrorMessage, newIdempotencyKey } from "@/lib/api";
 import { usePatients, PatientSummary } from "@/hooks/usePatients";
-import { useDoctors } from "@/hooks/useDoctors";
-import { useFacilities } from "@/hooks/useFacilities";
+import { useDoctors, doctorWorksAt } from "@/hooks/useDoctors";
+import { useAuth } from "@/contexts/AuthContext";
+import { clinicNow, formatClinicTime } from "@/lib/clinicTime";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
 import { Button } from "@/components/ui/Button";
+import { Modal } from "@/components/ui/Modal";
 
 const bookingSchema = z.object({
   patientId: z.string().optional(),
   name: z.string().optional(),
-  age: z.coerce.number().optional(),
+  age: z.string().optional(),
   gender: z.string().optional(),
   phone: z.string().optional(),
-  date: z.string().min(1, "Date is required"),
-  time: z.string().min(1, "Time is required"),
-  duration: z.coerce.number().positive(),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Date is required"),
+  time: z.string().regex(/^\d{2}:\d{2}$/, "Time is required"),
+  duration: z.coerce.number().int().min(5).max(480),
   facilityId: z.string().min(1, "Branch is required"),
   doctorId: z.string().min(1, "Doctor is required"),
-  reason: z.string().min(1, "Reason is required"),
+  reason: z.string().trim().min(1, "Reason is required").max(500),
   source: z.string().min(1, "Source is required"),
 });
 
 type BookingFormValues = z.infer<typeof bookingSchema>;
 
+interface Conflict {
+  code: "DOCTOR_SLOT_CONFLICT" | "OUTSIDE_SCHEDULE";
+  message: string;
+  conflicts?: { id: string; date: string; duration: number; patientName?: string }[];
+  payload: Record<string, unknown>;
+}
+
 export default function NewAppointment() {
   const router = useRouter();
+  const { organization, facilities, activeFacilityId, user, me } = useAuth();
+  const tz = organization?.timezone ?? "Asia/Kolkata";
   const [searchFocused, setSearchFocused] = useState(false);
-  
-  // Search State
+
   const [searchTerm, setSearchTerm] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const { patients, isLoading: isSearching } = usePatients(debouncedSearch);
   const [selectedPatient, setSelectedPatient] = useState<PatientSummary | null>(null);
 
   const { doctors, isLoading: isDoctorsLoading } = useDoctors();
-  const { facilities, isLoading: isFacilitiesLoading } = useFacilities();
-  const [activeFacilityId, setActiveFacilityId] = useState<string | null>(null);
+  const [isNewPatient, setIsNewPatient] = useState(false);
+  const [bookingRequestId, setBookingRequestId] = useState<string | null>(null);
+  const [conflict, setConflict] = useState<Conflict | null>(null);
+  const [isForcing, setIsForcing] = useState(false);
+  const idemRef = useRef<{ body: string; key: string } | null>(null);
 
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      setActiveFacilityId(localStorage.getItem('vaidyaos_facility') || 'all');
-    }
-  }, []);
-
-
-
-  useEffect(() => {
-    const handler = setTimeout(() => {
-      setDebouncedSearch(searchTerm);
-    }, 400);
+    const handler = setTimeout(() => setDebouncedSearch(searchTerm), 400);
     return () => clearTimeout(handler);
   }, [searchTerm]);
 
-  // Form State
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  const hours = String(now.getHours()).padStart(2, '0');
-  const minutes = String(now.getMinutes()).padStart(2, '0');
-  
-  const [isNewPatient, setIsNewPatient] = useState(false);
-
-  const { register, handleSubmit, formState: { errors, isSubmitting }, setValue, watch } = useForm<BookingFormValues>({
+  const now = clinicNow(tz);
+  const { register, handleSubmit, formState: { errors, isSubmitting }, setValue, watch, getValues } = useForm<BookingFormValues>({
     resolver: zodResolver(bookingSchema),
     defaultValues: {
       patientId: "",
       name: "",
-      age: undefined,
+      age: "",
       gender: "Male",
       phone: "",
-      date: `${year}-${month}-${day}`,
-      time: `${hours}:${minutes}`,
+      date: now.date,
+      time: now.time,
       duration: 30,
       reason: "",
       source: "call",
       doctorId: "",
-      facilityId: ""
-    }
+      facilityId: activeFacilityId ?? (facilities.length === 1 ? facilities[0].id : ""),
+    },
   });
 
-  // Watch the selected facility in the form to filter doctors
-  const selectedFacilityId = watch('facilityId');
-
-  // Set initial facilityId to active context if not set
+  // Prefill from an online booking request (?request=…&name=…&phone=…&date=…&time=…).
   useEffect(() => {
-    if (activeFacilityId && activeFacilityId !== 'all' && !watch('facilityId')) {
-      setValue('facilityId', activeFacilityId);
-    }
-  }, [activeFacilityId, setValue, watch]);
+    const q = new URLSearchParams(window.location.search);
+    const requestId = q.get("request");
+    if (!requestId) return;
+    setBookingRequestId(requestId);
+    setIsNewPatient(true);
+    if (q.get("name")) setValue("name", q.get("name")!);
+    if (q.get("phone")) setValue("phone", q.get("phone")!);
+    if (q.get("date")) setValue("date", q.get("date")!);
+    if (q.get("time")) setValue("time", q.get("time")!);
+    if (q.get("facilityId")) setValue("facilityId", q.get("facilityId")!);
+    setValue("source", "online-request");
+    setValue("reason", q.get("message") || "Online booking request");
+  }, [setValue]);
 
-  // Filter doctors by the currently selected facility IN THE FORM
-  const filteredDoctors = useMemo(() => {
-    if (!selectedFacilityId || selectedFacilityId === 'all') return doctors;
-    return doctors.filter((doc: any) => 
-      doc.facilityAccess?.some((fa: any) => fa.facilityId === selectedFacilityId)
-    );
-  }, [doctors, selectedFacilityId]);
+  const selectedFacilityId = watch("facilityId");
+  const selectedDoctorId = watch("doctorId");
 
-  // Set default doctor when doctors load
+  // Only clinicians who work at the chosen branch can be assigned (server enforces the same rule).
+  const eligibleDoctors = useMemo(
+    () => (selectedFacilityId ? doctors.filter((d) => doctorWorksAt(d, selectedFacilityId)) : []),
+    [doctors, selectedFacilityId],
+  );
+
+  // When the branch changes, never keep a doctor who does not work there.
   useEffect(() => {
-    if (filteredDoctors.length > 0 && !watch('doctorId')) {
-      setValue('doctorId', filteredDoctors[0].id);
+    if (isDoctorsLoading) return;
+    if (selectedDoctorId && eligibleDoctors.some((d) => d.id === selectedDoctorId)) return;
+    const self = me?.isClinician ? eligibleDoctors.find((d) => d.id === user?.id) : undefined;
+    setValue("doctorId", self?.id ?? (eligibleDoctors.length === 1 ? eligibleDoctors[0].id : ""));
+  }, [eligibleDoctors, selectedDoctorId, isDoctorsLoading, setValue, me?.isClinician, user?.id]);
+
+  const durationVal = watch("duration");
+
+  const buildPayload = (data: BookingFormValues): Record<string, unknown> | null => {
+    const base = {
+      isNewPatient,
+      date: data.date,
+      time: data.time,
+      duration: Number(data.duration),
+      doctorId: data.doctorId,
+      facilityId: data.facilityId,
+      reason: data.reason.trim(),
+      source: data.source,
+      ...(bookingRequestId ? { bookingRequestId } : {}),
+    };
+    if (isNewPatient) {
+      const age = Number(data.age);
+      if (!data.name?.trim() || !data.phone?.trim() || data.age === "" || !Number.isInteger(age) || age < 0 || age > 150) {
+        toast.error("Please fill the new patient's name, phone and a valid age");
+        return null;
+      }
+      return { ...base, name: data.name.trim(), phone: data.phone.trim(), age, gender: data.gender || "Other" };
     }
-  }, [filteredDoctors, setValue, watch]);
-
-  const durationVal = watch('duration');
-
-  const onSubmit = async (data: BookingFormValues) => {
-    if (isNewPatient && (!data.name || !data.phone || !data.age)) {
-      toast.error("Please fill all required new patient details");
-      return;
-    }
-
-    if (!isNewPatient && !data.patientId) {
+    if (!data.patientId) {
       toast.error("Please search and select an existing patient");
-      return;
+      return null;
     }
-    
-    try {
-      const localDateTime = new Date(`${data.date}T${data.time}`);
-      
-      const payload = {
-        isNewPatient,
-        patientId: isNewPatient ? undefined : data.patientId,
-        name: data.name,
-        age: data.age,
-        gender: data.gender,
-        phone: data.phone,
-        date: localDateTime.toISOString(),
-        time: data.time,
-        duration: data.duration,
-        doctorId: data.doctorId,
-        facilityId: data.facilityId,
-        reason: data.reason,
-        source: data.source
-      };
+    return { ...base, patientId: data.patientId };
+  };
 
-      await api.post('/appointments', payload);
-      toast.success("Appointment booked successfully!");
-      router.push('/dashboard/appointments');
-    } catch (error: any) {
-      toast.error(error.response?.data?.error || "Failed to book appointment");
+  /** Same body (e.g. a retry after a network error) reuses its key, so it can never book twice. */
+  const keyFor = (payload: Record<string, unknown>) => {
+    const body = JSON.stringify(payload);
+    if (idemRef.current?.body !== body) idemRef.current = { body, key: newIdempotencyKey() };
+    return idemRef.current.key;
+  };
+
+  const submit = async (payload: Record<string, unknown>) => {
+    try {
+      await api.post("/appointments", payload, { headers: { "Idempotency-Key": keyFor(payload) } });
+      toast.success("Appointment booked");
+      router.push("/dashboard/appointments");
+    } catch (error) {
+      const body = apiErrorBody(error);
+      if (body.code === "DOCTOR_SLOT_CONFLICT" || body.code === "OUTSIDE_SCHEDULE") {
+        const details = (body.details ?? {}) as { conflicts?: Conflict["conflicts"] };
+        setConflict({ code: body.code, message: body.error ?? "", conflicts: details.conflicts, payload });
+        return;
+      }
+      if (body.code === "REQUEST_ALREADY_HANDLED") setBookingRequestId(null);
+      toast.error(apiErrorMessage(error, "Failed to book appointment"));
     }
   };
+
+  const onSubmit = async (data: BookingFormValues) => {
+    const payload = buildPayload(data);
+    if (payload) await submit(payload);
+  };
+
+  const bookAnyway = async () => {
+    if (!conflict) return;
+    setIsForcing(true);
+    await submit({ ...conflict.payload, force: true });
+    setIsForcing(false);
+    setConflict(null);
+  };
+
+  const selectedDoctorName = doctors.find((d) => d.id === getValues("doctorId"))?.name ?? "This doctor";
 
   return (
     <div className="space-y-6 mt-2 text-foreground max-w-3xl mx-auto">
@@ -165,6 +195,12 @@ export default function NewAppointment() {
         </Link>
         <h1 className="text-3xl font-bold tracking-tight">Manual Booking</h1>
         <p className="text-muted-foreground text-sm font-medium mt-1">Quickly schedule an appointment for a walk-in or call-in patient.</p>
+        <p className="text-xs text-muted-foreground mt-1">Times are in the clinic&apos;s timezone ({tz}).</p>
+        {bookingRequestId && (
+          <div className="mt-3 flex items-center gap-2 text-sm bg-primary/5 border border-primary/20 text-primary rounded-lg px-3 py-2">
+            <Inbox size={16} /> Booking an online request. It will be marked as handled once the appointment is saved.
+          </div>
+        )}
       </motion.div>
 
       <motion.div 
@@ -258,7 +294,7 @@ export default function NewAppointment() {
                                 setValue("patientId", patient.id);
                                 setValue("name", patient.name);
                                 setValue("phone", patient.phone);
-                                setValue("age", patient.age);
+                                setValue("age", String(patient.age));
                                 setValue("gender", patient.gender);
                                 setSearchFocused(false);
                                 setSearchTerm("");
@@ -319,7 +355,7 @@ export default function NewAppointment() {
                 <div className="space-y-1.5">
                   <label className="text-sm font-semibold">Age</label>
                   <input 
-                    type="number" min="1"
+                    type="number" min="0" max="150"
                     {...register('age')}
                     className="w-full px-4 py-2.5 bg-background border border-border rounded-lg focus:ring-2 focus:ring-primary/20 focus:border-primary text-sm"
                     placeholder="e.g. 34"
@@ -403,10 +439,10 @@ export default function NewAppointment() {
                   <select 
                     {...register('facilityId')}
                     className="w-full pl-10 pr-4 py-2.5 bg-background border border-border rounded-lg focus:ring-2 focus:ring-primary/20 focus:border-primary text-sm font-medium outline-none appearance-none"
-                    disabled={isFacilitiesLoading || facilities.length === 0}
+                    disabled={facilities.length === 0}
                   >
                     <option value="" disabled>Select Branch...</option>
-                    {facilities.map((fac: any) => (
+                    {facilities.map((fac) => (
                       <option key={fac.id} value={fac.id}>{fac.name}</option>
                     ))}
                   </select>
@@ -423,15 +459,20 @@ export default function NewAppointment() {
                   <select 
                     {...register('doctorId')}
                     className="w-full pl-10 pr-4 py-2.5 bg-background border border-border rounded-lg focus:ring-2 focus:ring-primary/20 focus:border-primary text-sm font-medium outline-none appearance-none"
-                    disabled={isDoctorsLoading || filteredDoctors.length === 0}
+                    disabled={isDoctorsLoading || eligibleDoctors.length === 0}
                   >
-                    <option value="" disabled>Select Doctor...</option>
-                    {filteredDoctors.map((doc: any) => (
-                      <option key={doc.id} value={doc.id}>{doc.name}</option>
+                    <option value="" disabled>{selectedFacilityId ? "Select Doctor..." : "Pick a branch first"}</option>
+                    {eligibleDoctors.map((doc) => (
+                      <option key={doc.id} value={doc.id}>
+                        {doc.name}{doc.id === user?.id ? " (me)" : ""}{doc.specialization ? ` · ${doc.specialization}` : ""}
+                      </option>
                     ))}
                   </select>
                 </div>
                 {errors.doctorId && <p className="text-red-500 text-xs">{errors.doctorId.message}</p>}
+                {selectedFacilityId && !isDoctorsLoading && eligibleDoctors.length === 0 && (
+                  <p className="text-amber-600 text-xs">No doctor has access to this branch. An admin can grant access in Settings → Team.</p>
+                )}
               </div>
               <div className="space-y-1.5">
                 <label className="text-sm font-semibold">Reason for Visit</label>
@@ -457,6 +498,7 @@ export default function NewAppointment() {
                   <option value="walk-in">Walk-in</option>
                   <option value="call">Phone Call</option>
                   <option value="manual-online">Manual Online Booking</option>
+                  <option value="online-request">Online Request</option>
                 </select>
                 {errors.source && <p className="text-red-500 text-xs">{errors.source.message}</p>}
               </div>
@@ -482,6 +524,35 @@ export default function NewAppointment() {
           </div>
         </form>
       </motion.div>
+
+      <Modal
+        open={Boolean(conflict)}
+        title={conflict?.code === "OUTSIDE_SCHEDULE" ? "Outside working hours" : "Doctor already booked"}
+        onClose={() => setConflict(null)}
+        footer={
+          <>
+            <Button type="button" variant="outline" onClick={() => setConflict(null)}>Pick another time</Button>
+            <Button type="button" variant="danger" isLoading={isForcing} onClick={bookAnyway}>Book anyway</Button>
+          </>
+        }
+      >
+        <div className="space-y-3 text-sm">
+          <p className="flex items-start gap-2"><AlertTriangle size={18} className="text-amber-500 shrink-0 mt-0.5" /> {conflict?.message}</p>
+          {conflict?.conflicts && conflict.conflicts.length > 0 && (
+            <ul className="border border-border rounded-lg divide-y divide-border">
+              {conflict.conflicts.map((c) => (
+                <li key={c.id} className="px-3 py-2 flex justify-between">
+                  <span>{c.patientName ?? "Existing appointment"}</span>
+                  <span className="text-muted-foreground">{formatClinicTime(c.date, tz)} · {c.duration} min</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="text-muted-foreground">
+            Booking anyway double-books {selectedDoctorName}. This is recorded in the audit log.
+          </p>
+        </div>
+      </Modal>
     </div>
   );
 }

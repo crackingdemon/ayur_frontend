@@ -1,0 +1,8 @@
+node_modules
+.git
+.next
+dist
+*.log
+*.tsbuildinfo
+# .env stays in the build context: it only holds public NEXT_PUBLIC_* build values.
+.env*.local
