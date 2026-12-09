@@ -1,232 +1,472 @@
-"use client";
-
-import { motion, useScroll, useTransform } from "framer-motion";
-import { ArrowRight, Leaf, Activity, CalendarClock, Pill, ChevronRight, CheckCircle2, ShieldCheck, Sparkles, Database } from "lucide-react";
+import type { Metadata } from "next";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import type { ReactNode } from "react";
+import { Fraunces, IBM_Plex_Mono, Instrument_Sans, Tiro_Devanagari_Sanskrit } from "next/font/google";
+import { ArrowRight } from "lucide-react";
+import { Globe } from "@/components/home/Globe";
+import { WorkflowExplorer } from "@/components/home/WorkflowExplorer";
+
+const display = Fraunces({
+  subsets: ["latin", "latin-ext"],
+  axes: ["opsz", "SOFT"],
+  variable: "--hp-display",
+  display: "swap",
+});
+const sans = Instrument_Sans({ subsets: ["latin", "latin-ext"], variable: "--hp-sans", display: "swap" });
+const mono = IBM_Plex_Mono({ subsets: ["latin", "latin-ext"], weight: ["400", "500"], variable: "--hp-mono", display: "swap" });
+const deva = Tiro_Devanagari_Sanskrit({
+  subsets: ["devanagari"],
+  weight: "400",
+  variable: "--hp-deva",
+  display: "swap",
+  preload: false,
+});
+
+export const metadata: Metadata = {
+  title: "VaidyaOS · clinic software for Ayurveda",
+  description:
+    "Appointments, Ayurvedic and modern case records, prescriptions with kala and anupana, panchakarma, pharmacy and billing, for Ayurvedic clinics with one branch or many.",
+};
+
+const M = "font-[family-name:var(--hp-mono)]";
+
+/* ----------------------------------------------------------------------------- content */
+
+const ASHTAVIDHA: Array<[string, string, string]> = [
+  ["नाडी", "Nadi", "pulse"],
+  ["मूत्र", "Mutra", "urine"],
+  ["मल", "Mala", "stool"],
+  ["जिह्वा", "Jihva", "tongue"],
+  ["शब्द", "Shabda", "voice"],
+  ["स्पर्श", "Sparsha", "skin, touch"],
+  ["दृक्", "Drik", "eyes"],
+  ["आकृति", "Akriti", "build"],
+];
+
+const DASHAVIDHA: Array<[string, string, string]> = [
+  ["प्रकृति", "Prakriti", "constitution"],
+  ["विकृति", "Vikriti", "present imbalance"],
+  ["सार", "Sara", "tissue excellence"],
+  ["संहनन", "Samhanana", "compactness"],
+  ["प्रमाण", "Pramana", "proportions"],
+  ["सात्म्य", "Satmya", "habituation"],
+  ["सत्त्व", "Sattva", "mental strength"],
+  ["आहारशक्ति", "Ahara shakti", "capacity for food"],
+  ["व्यायामशक्ति", "Vyayama shakti", "capacity for exercise"],
+  ["वय", "Vaya", "age"],
+];
+
+const FEATURE_GROUPS: Array<{ title: string; items: string[] }> = [
+  {
+    title: "Front desk",
+    items: [
+      "Appointment board: scheduled, waiting, in consultation, completed",
+      "A timeline for each doctor, and a searchable list",
+      "Clash check when booking; move a visit to another doctor",
+      "Doctors’ working hours and leave, per branch",
+      "Your own booking page, with a requests inbox",
+    ],
+  },
+  {
+    title: "Case records",
+    items: [
+      "Modern findings: complaints, history, pulse, BP, temperature, systemic examination, investigations",
+      "Ashtavidha and Dashavidha pariksha on every visit",
+      "Dosha state, affected dhatu, srotodushti, agni, ama, koshtha and nidana",
+      "Diagnosis, and the full visit history of each patient",
+      "Patient registry, searchable by name or phone",
+    ],
+  },
+  {
+    title: "Prescriptions",
+    items: [
+      "Medicines from your own stock, or written by hand",
+      "Dose, frequency, kala, anupana, duration and quantity",
+      "Follow-up date, and printing straight from the visit",
+      "Start a panchakarma plan from the same screen",
+    ],
+  },
+  {
+    title: "Panchakarma",
+    items: [
+      "Treatment plans with a day-by-day schedule",
+      "Mark each day done or missed",
+      "Complete or cancel a plan, with the history kept",
+    ],
+  },
+  {
+    title: "Pharmacy and stock",
+    items: [
+      "A dispensing queue of everything prescribed",
+      "Quantity and discount per item, flat or percentage",
+      "Stock per branch or clinic-wide, with a low-stock count",
+      "Restock, expiry and corrections with a reason, on a full stock ledger",
+    ],
+  },
+  {
+    title: "Billing",
+    items: [
+      "Each doctor’s consultation fee, added on its own",
+      "Invoice numbers per financial year: INV/2026‑27/00001",
+      "Cash, UPI, card, bank transfer; a list of what is still unpaid",
+      "Cancellation only with a reason; today’s revenue for those allowed to see it",
+    ],
+  },
+  {
+    title: "Clinic and team",
+    items: [
+      "Several branches under one clinic, with staff access per branch",
+      "Four roles: admin, doctor, receptionist, pharmacist",
+      "Clinic profile and time zone",
+      "An audit log of who changed what, and when",
+    ],
+  },
+];
+
+const SECURITY: Array<[string, string]> = [
+  [
+    "Separated by clinic",
+    "Every request is checked against the signed-in clinic and its branches, and the database itself refuses a record that points into another clinic.",
+  ],
+  [
+    "The right screens for each role",
+    "Doctors see clinical work, the pharmacy sees dispensing, the front desk sees the day. Revenue is shown only to people allowed to see it.",
+  ],
+  [
+    "Sessions you control",
+    "Signing out ends the session on the server. Changing a password signs out every other device.",
+  ],
+  [
+    "Guarded sign-in",
+    "Passwords are stored hashed, never in plain text. Repeated failed sign-ins and floods of booking requests are blocked for a while.",
+  ],
+  [
+    "An audit trail",
+    "Prescriptions, dispensing, invoices, stock, staff and visit changes are recorded with who did it and when.",
+  ],
+  [
+    "Money that adds up",
+    "Amounts are kept in paise, so totals never drift, and a double click can’t record a payment or a dispense twice.",
+  ],
+  ["Nightly backups", "The clinic database is backed up every night and the last two weeks are kept."],
+  ["HTTPS only", "Sign-in cookies only travel over an encrypted connection."],
+];
+
+/* ---------------------------------------------------------------------------- pieces */
+
+function Kicker({ children, dark }: { children: ReactNode; dark?: boolean }) {
+  return (
+    <p className={`${M} text-[12px] uppercase tracking-[0.18em] ${dark ? "text-[var(--hp-gold)]" : "text-[var(--hp-accent-ink)]"}`}>
+      {children}
+    </p>
+  );
+}
+
+function SectionHead({ index, kicker, title, lede, dark }: { index: string; kicker: string; title: ReactNode; lede?: string; dark?: boolean }) {
+  return (
+    <div className="grid gap-5 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-16">
+      <Kicker dark={dark}>
+        <span className="tabular-nums">{index}</span>
+        <span className="mx-2 opacity-50">/</span>
+        {kicker}
+      </Kicker>
+      <div>
+        <h2
+          className={`hp-display text-balance text-[36px] font-light leading-[1.06] tracking-[-0.015em] sm:text-[48px] ${
+            dark ? "text-[var(--hp-cream)]" : "text-[var(--hp-ink)]"
+          }`}
+        >
+          {title}
+        </h2>
+        {lede ? (
+          <p className={`mt-5 max-w-[40rem] text-[17px] leading-relaxed ${dark ? "text-[var(--hp-cream)]/65" : "text-[var(--hp-muted)]"}`}>
+            {lede}
+          </p>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function Glossary({
+  title,
+  gloss,
+  deva: devaTitle,
+  rows,
+}: {
+  title: string;
+  gloss: string;
+  deva: string;
+  rows: Array<[string, string, string]>;
+}) {
+  return (
+    <div>
+      <div className="flex items-end justify-between gap-4 border-b border-[var(--hp-cream)]/15 pb-4">
+        <h3 className="hp-display text-[24px] font-light leading-tight text-[var(--hp-cream)]">
+          {title}
+          <span className={`mt-1 block ${M} text-[11px] font-normal uppercase tracking-[0.14em] text-[var(--hp-cream)]/50`}>{gloss}</span>
+        </h3>
+        <span lang="sa" className="whitespace-nowrap font-[family-name:var(--hp-deva)] text-[20px] text-[var(--hp-gold)]/80">
+          {devaTitle}
+        </span>
+      </div>
+      <ul className="m-0 grid list-none grid-cols-2 gap-px p-0 sm:grid-cols-4">
+        {rows.map(([d, t, g]) => (
+          <li key={t} className="border-b border-[var(--hp-cream)]/10 py-5 pr-4">
+            <span lang="sa" className="block font-[family-name:var(--hp-deva)] text-[30px] leading-none text-[var(--hp-cream)]">
+              {d}
+            </span>
+            <span className="mt-3 block text-[14px] text-[var(--hp-cream)]/85">{t}</span>
+            <span className={`mt-1 block ${M} text-[11px] uppercase tracking-[0.1em] text-[var(--hp-cream)]/45`}>{g}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+const primaryBtn =
+  "inline-flex items-center gap-2 rounded-[3px] px-6 py-3.5 text-[15px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-4";
+
+/* ------------------------------------------------------------------------------ page */
 
 export default function Home() {
-  const { scrollY } = useScroll();
-  const y1 = useTransform(scrollY, [0, 1000], [0, 200]);
-  const y2 = useTransform(scrollY, [0, 1000], [0, -200]);
-  
-  const [scrolled, setScrolled] = useState(false);
-
-  useEffect(() => {
-    const handleScroll = () => {
-      setScrolled(window.scrollY > 20);
-    };
-    window.addEventListener("scroll", handleScroll);
-    return () => window.removeEventListener("scroll", handleScroll);
-  }, []);
-
-  const containerVariants = {
-    hidden: { opacity: 0 },
-    visible: { 
-      opacity: 1,
-      transition: { staggerChildren: 0.1, delayChildren: 0.1 }
-    }
-  };
-
-  const itemVariants: any = {
-    hidden: { opacity: 0, y: 20 },
-    visible: { opacity: 1, y: 0, transition: { type: "spring", stiffness: 100, damping: 15 } }
-  };
-
+  const year = new Date().getFullYear();
   return (
-    <div className="min-h-screen bg-background text-foreground overflow-hidden selection:bg-emerald-500/20 selection:text-emerald-500">
-      
-      {/* Ultra-Dynamic Ambient Background */}
-      <div className="fixed inset-0 z-0 pointer-events-none overflow-hidden">
-        <motion.div style={{ y: y1 }} className="absolute top-[-20%] left-[-10%] w-[50vw] h-[50vw] rounded-full bg-emerald-500/10 blur-[120px] mix-blend-screen" />
-        <motion.div style={{ y: y2 }} className="absolute bottom-[-20%] right-[-10%] w-[50vw] h-[50vw] rounded-full bg-blue-500/10 blur-[120px] mix-blend-screen" />
-        <div className="absolute top-[30%] left-[50%] w-[40vw] h-[40vw] rounded-full bg-amber-500/5 blur-[100px] mix-blend-screen animate-pulse duration-10000" />
+    <div className={`hp ${display.variable} ${sans.variable} ${mono.variable} ${deva.variable} min-h-screen w-full`}>
+      <a
+        href="#main"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-[3px] focus:bg-[var(--hp-cream)] focus:px-4 focus:py-2 focus:text-[var(--hp-ink)]"
+      >
+        Skip to content
+      </a>
+
+      {/* ---------------------------------------------------------------- hero */}
+      <div className="relative overflow-hidden bg-[var(--hp-night)] text-[var(--hp-cream)]">
+        <header className="relative z-10 mx-auto flex max-w-[1240px] items-center justify-between gap-6 px-6 py-6 sm:px-10">
+          <Link href="/" className="flex items-baseline gap-3 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--hp-gold)]">
+            <span className="hp-display text-[24px] tracking-[-0.01em]">VaidyaOS</span>
+            <span className={`${M} hidden text-[10.5px] uppercase tracking-[0.16em] text-[var(--hp-cream)]/45 sm:inline`}>by Weblystics</span>
+          </Link>
+          <nav aria-label="Main" className="flex items-center gap-6 text-[14px] sm:gap-7">
+            <a href="#workflow" className="hidden text-[var(--hp-cream)]/70 transition-colors hover:text-[var(--hp-cream)] md:inline">
+              How it works
+            </a>
+            <a href="#features" className="hidden text-[var(--hp-cream)]/70 transition-colors hover:text-[var(--hp-cream)] md:inline">
+              Features
+            </a>
+            <a href="#security" className="hidden text-[var(--hp-cream)]/70 transition-colors hover:text-[var(--hp-cream)] md:inline">
+              Security
+            </a>
+            <Link href="/login" className="text-[var(--hp-cream)]/85 transition-colors hover:text-[var(--hp-cream)]">
+              Sign in
+            </Link>
+            <Link
+              href="/signup"
+              className="rounded-[3px] border border-[var(--hp-cream)]/25 px-4 py-2 text-[var(--hp-cream)] transition-colors hover:border-[var(--hp-cream)]/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--hp-gold)]"
+            >
+              Create your clinic
+            </Link>
+          </nav>
+        </header>
+
+        <section
+          aria-labelledby="hero-title"
+          className="relative mx-auto grid max-w-[1240px] items-center gap-14 px-6 pb-20 pt-6 sm:px-10 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,0.92fr)] lg:gap-10 lg:pb-28 lg:pt-12"
+        >
+          <div className="hp-rise">
+            <Kicker dark>Clinic software for Ayurveda</Kicker>
+            <h1
+              id="hero-title"
+              className="hp-display mt-6 text-balance text-[44px] font-light leading-[1.02] tracking-[-0.02em] sm:text-[62px] lg:text-[76px]"
+            >
+              The whole clinic, from <em className="italic text-[var(--hp-gold)]">nadi pariksha</em> to the final invoice.
+            </h1>
+            <p className="mt-7 max-w-[34rem] text-[18px] leading-relaxed text-[var(--hp-cream)]/72">
+              VaidyaOS keeps appointments, Ayurvedic and modern case records, prescriptions with kala and anupana, panchakarma
+              plans, the pharmacy and billing in one place, for a single clinic or many branches.
+            </p>
+            <div className="mt-10 flex flex-wrap items-center gap-x-7 gap-y-4">
+              <Link
+                href="/signup"
+                className={`${primaryBtn} bg-[var(--hp-gold)] text-[var(--hp-ink)] hover:bg-[#f1c475] focus-visible:outline-[var(--hp-gold)]`}
+              >
+                Create your clinic <ArrowRight size={17} strokeWidth={1.75} aria-hidden="true" />
+              </Link>
+              <Link
+                href="/login"
+                className="text-[15px] text-[var(--hp-cream)]/80 underline decoration-[var(--hp-cream)]/30 underline-offset-[6px] transition-colors hover:text-[var(--hp-cream)] hover:decoration-[var(--hp-cream)]"
+              >
+                Sign in to your clinic
+              </Link>
+            </div>
+
+            <dl className="mt-14 grid max-w-[38rem] grid-cols-1 gap-x-8 gap-y-6 border-t border-[var(--hp-cream)]/12 pt-7 sm:grid-cols-3">
+              {[
+                ["8 + 10", "Ashtavidha and Dashavidha examination fields"],
+                ["4 roles", "Admin, doctor, receptionist, pharmacist"],
+                ["Branches", "Stock, staff and schedules kept per branch"],
+              ].map(([k, v]) => (
+                <div key={k}>
+                  <dt className="hp-display text-[26px] font-light text-[var(--hp-gold)]">{k}</dt>
+                  <dd className="m-0 mt-1.5 text-[13.5px] leading-snug text-[var(--hp-cream)]/60">{v}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+
+          <div className="hp-rise-late mx-auto w-full max-w-[540px]">
+            <Globe />
+            <p className="mt-4 max-w-[30rem] text-[13.5px] leading-relaxed text-[var(--hp-cream)]/55">
+              Every clinic runs on its own time zone, so the day’s board, the daily totals and the dates on invoices are right
+              wherever the clinic is.
+            </p>
+          </div>
+        </section>
       </div>
 
-      {/* Glassmorphic Navigation */}
-      <nav className={`fixed top-0 left-0 right-0 z-50 w-full transition-all duration-300 ${scrolled ? 'bg-background/70 backdrop-blur-2xl border-b border-border/50 shadow-sm py-3' : 'bg-transparent py-6'}`}>
-        <div className="max-w-7xl mx-auto px-6 flex items-center justify-between">
-          <div className="flex flex-col items-start justify-center leading-none group cursor-pointer">
-            <span className="text-2xl font-black tracking-tighter bg-clip-text text-transparent bg-gradient-to-r from-foreground to-muted-foreground group-hover:from-emerald-500 group-hover:to-blue-500 transition-all duration-500">
-              Vaidya OS
-            </span>
-            <span className="text-[10px] font-bold text-muted-foreground tracking-widest mt-1 opacity-70">powered by weblystics</span>
+      <main id="main">
+        {/* ---------------------------------------------------------- workflow */}
+        <section id="workflow" aria-labelledby="workflow-title" className="scroll-mt-4">
+          <div className="mx-auto max-w-[1240px] px-6 py-24 sm:px-10 lg:py-32">
+            <SectionHead
+              index="01"
+              kicker="A day at the clinic"
+              title={<span id="workflow-title">Built around how a clinic actually runs.</span>}
+              lede="Follow one patient from the booking request to the paid invoice. Each step hands the work to the next person, so nothing is typed twice."
+            />
+            <div className="mt-14 lg:mt-20">
+              <WorkflowExplorer />
+            </div>
           </div>
-          <div className="flex items-center gap-6">
-            <Link href="/login" className="text-sm font-bold text-muted-foreground hover:text-emerald-500 transition-colors hidden sm:block">
-              Doctor Login
-            </Link>
-            <Link href="/dashboard">
-              <button className="px-6 py-2.5 rounded-xl bg-foreground text-background text-sm font-bold shadow-lg shadow-foreground/10 hover:shadow-emerald-500/20 hover:bg-emerald-500 hover:text-white hover:-translate-y-0.5 transition-all duration-300 cursor-pointer flex items-center gap-2">
-                Launch App <ChevronRight size={16} />
-              </button>
-            </Link>
-          </div>
-        </div>
-      </nav>
-
-      <main className="relative z-10 pt-24">
-        {/* Hero Section */}
-        <section className="pt-24 pb-32 px-6 max-w-7xl mx-auto flex flex-col items-center text-center">
-          <motion.div 
-            initial={{ opacity: 0, scale: 0.9, y: 20 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            transition={{ duration: 0.5, ease: "easeOut" }}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-full border border-emerald-500/20 bg-emerald-500/5 text-emerald-600 dark:text-emerald-400 text-xs font-bold mb-10 uppercase tracking-wider shadow-[0_0_20px_rgba(16,185,129,0.1)] backdrop-blur-md"
-          >
-            <span className="relative flex h-2 w-2">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-500 opacity-75"></span>
-              <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-            </span>
-            The Definitive Ayurvedic OS <Sparkles size={14} />
-          </motion.div>
-
-          <motion.h1 
-            initial={{ opacity: 0, y: 30 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.8, delay: 0.1, ease: [0.16, 1, 0.3, 1] }}
-            className="text-6xl sm:text-7xl md:text-8xl font-black tracking-tighter leading-[1.05] mb-8 max-w-5xl"
-          >
-            Master Your Clinic with{" "}
-            <span className="text-transparent bg-clip-text bg-gradient-to-r from-emerald-500 via-teal-500 to-blue-600 block mt-2 pb-2">
-              Ancient Wisdom & Modern Tech.
-            </span>
-          </motion.h1>
-
-          <motion.p 
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.8, delay: 0.2, ease: [0.16, 1, 0.3, 1] }}
-            className="text-lg sm:text-xl text-muted-foreground max-w-2xl mb-12 font-medium leading-relaxed"
-          >
-            A world-class SaaS platform engineered exclusively for Vaidyas. Featuring dual-EMR charting, industry-grade Gantt timelines, and intelligent inventory dispensing.
-          </motion.p>
-
-          <motion.div 
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.8, delay: 0.3, ease: [0.16, 1, 0.3, 1] }}
-            className="flex flex-col sm:flex-row gap-4 w-full sm:w-auto"
-          >
-            <Link href="/signup" className="w-full sm:w-auto">
-              <button className="w-full sm:w-auto px-8 py-4 rounded-2xl bg-gradient-to-r from-emerald-500 to-emerald-600 text-white font-bold flex items-center justify-center gap-2 shadow-[0_10px_30px_rgba(16,185,129,0.3)] hover:shadow-[0_10px_40px_rgba(16,185,129,0.5)] hover:-translate-y-1 transition-all cursor-pointer">
-                Start Your Workspace <ArrowRight size={18} />
-              </button>
-            </Link>
-            <Link href="/login" className="w-full sm:w-auto">
-              <button className="w-full sm:w-auto px-8 py-4 rounded-2xl bg-card/80 backdrop-blur-xl border border-border/60 font-bold hover:bg-muted/80 hover:border-border transition-all cursor-pointer flex items-center justify-center gap-2 shadow-sm">
-                Login to Dashboard
-              </button>
-            </Link>
-          </motion.div>
         </section>
 
-        {/* Bento Grid Features Showcase */}
-        <section className="py-24 px-6 max-w-7xl mx-auto">
-          <div className="mb-16 text-center">
-            <h2 className="text-3xl sm:text-5xl font-black tracking-tight mb-4">Unrivaled Clinical Architecture.</h2>
-            <p className="text-muted-foreground text-lg max-w-2xl mx-auto">Not just another generic CRM. Vaidya OS is built from the ground up to solve the unique operational complexities of Ayurvedic clinics.</p>
+        {/* ------------------------------------------------------- examination */}
+        <section id="examination" aria-labelledby="exam-title" className="bg-[var(--hp-forest)] text-[var(--hp-cream)]">
+          <div className="mx-auto max-w-[1240px] px-6 py-24 sm:px-10 lg:py-32">
+            <SectionHead
+              dark
+              index="02"
+              kicker="The case record"
+              title={<span id="exam-title">The examination, as you were taught it.</span>}
+              lede="Fields for the classical examinations sit next to the modern ones on the same visit: pulse and blood pressure, nadi and jihva, prakriti and the diagnosis."
+            />
+            <div className="mt-16 grid gap-16 lg:mt-20">
+              <Glossary title="Ashtavidha pariksha" gloss="Eight-fold examination" deva="अष्टविध परीक्षा" rows={ASHTAVIDHA} />
+              <Glossary title="Dashavidha pariksha" gloss="Ten-fold examination" deva="दशविध परीक्षा" rows={DASHAVIDHA} />
+            </div>
+            <p className={`mt-10 ${M} text-[11.5px] uppercase tracking-[0.12em] text-[var(--hp-cream)]/45`}>
+              Also on the record: dosha state · dhatu · srotodushti · agni · ama · koshtha · nidana
+            </p>
           </div>
-
-          <motion.div 
-            variants={containerVariants}
-            initial="hidden"
-            whileInView="visible"
-            viewport={{ once: true, margin: "-100px" }}
-            className="grid grid-cols-1 md:grid-cols-3 gap-6 auto-rows-[300px]"
-          >
-            {/* Bento Box 1: Dual Master EMRs (Large) */}
-            <motion.div variants={itemVariants} className="md:col-span-2 md:row-span-2 premium-card p-10 flex flex-col justify-between group bg-gradient-to-br from-card to-emerald-500/5 overflow-hidden relative">
-              <div className="absolute top-0 right-0 w-64 h-64 bg-emerald-500/10 rounded-full blur-[80px] -translate-y-1/2 translate-x-1/3 group-hover:bg-emerald-500/20 transition-colors duration-700" />
-              <div className="relative z-10">
-                <div className="w-14 h-14 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-500 flex items-center justify-center mb-6 shadow-sm group-hover:scale-110 group-hover:rotate-3 transition-transform duration-500">
-                  <Leaf size={28} />
-                </div>
-                <h3 className="text-3xl font-bold tracking-tight mb-4">Dual Master EMRs</h3>
-                <p className="text-muted-foreground text-lg font-medium mb-8 leading-relaxed max-w-md">
-                  Record modern clinical vitals alongside profound Ayurvedic assessments. Integrated Dashavidha and Ashtavidha Pariksha tracking right out of the box.
-                </p>
-                <div className="flex flex-col gap-3">
-                  <div className="flex items-center gap-3 bg-background/50 backdrop-blur-sm p-3 rounded-xl border border-border/50 w-fit"><CheckCircle2 size={18} className="text-emerald-500" /> <span className="font-semibold text-sm">Dosha quantification algorithms</span></div>
-                  <div className="flex items-center gap-3 bg-background/50 backdrop-blur-sm p-3 rounded-xl border border-border/50 w-fit"><CheckCircle2 size={18} className="text-emerald-500" /> <span className="font-semibold text-sm">Real-time pathya/apathya formulation</span></div>
-                </div>
-              </div>
-            </motion.div>
-
-            {/* Bento Box 2: Smart Gantt Hub */}
-            <motion.div variants={itemVariants} className="premium-card p-8 flex flex-col justify-between group overflow-hidden relative">
-              <div className="absolute bottom-0 right-0 w-40 h-40 bg-blue-500/10 rounded-full blur-[60px] translate-y-1/3 translate-x-1/3 group-hover:bg-blue-500/20 transition-colors duration-700" />
-              <div className="relative z-10">
-                <div className="w-12 h-12 rounded-2xl bg-blue-500/10 border border-blue-500/20 text-blue-500 flex items-center justify-center mb-5 group-hover:scale-110 -group-hover:rotate-3 transition-transform duration-500">
-                  <CalendarClock size={24} />
-                </div>
-                <h3 className="text-xl font-bold tracking-tight mb-2">Smart 24/7 Gantt Hub</h3>
-                <p className="text-muted-foreground text-sm font-medium leading-relaxed">
-                  Industry-grade timeline interface visually auto-resolves overlapping appointments.
-                </p>
-              </div>
-            </motion.div>
-
-            {/* Bento Box 3: POS & Dispensing */}
-            <motion.div variants={itemVariants} className="premium-card p-8 flex flex-col justify-between group overflow-hidden relative">
-              <div className="absolute top-0 left-0 w-40 h-40 bg-amber-500/10 rounded-full blur-[60px] -translate-y-1/3 -translate-x-1/3 group-hover:bg-amber-500/20 transition-colors duration-700" />
-              <div className="relative z-10">
-                <div className="w-12 h-12 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-amber-500 flex items-center justify-center mb-5 group-hover:scale-110 group-hover:rotate-3 transition-transform duration-500">
-                  <Pill size={24} />
-                </div>
-                <h3 className="text-xl font-bold tracking-tight mb-2">Pharmacy POS</h3>
-                <p className="text-muted-foreground text-sm font-medium leading-relaxed">
-                  One-click medicine dispensing securely deducts inventory and generates pristine invoices.
-                </p>
-              </div>
-            </motion.div>
-
-            {/* Bento Box 4: Architecture */}
-            <motion.div variants={itemVariants} className="md:col-span-3 premium-card p-10 flex flex-col md:flex-row items-center justify-between group bg-gradient-to-r from-card via-card to-purple-500/5 relative overflow-hidden">
-               <div className="absolute inset-0 bg-[url('https://www.transparenttextures.com/patterns/cubes.png')] opacity-[0.03] mix-blend-overlay"></div>
-               <div className="relative z-10 max-w-2xl mb-8 md:mb-0">
-                <div className="flex items-center gap-3 mb-4">
-                  <div className="w-10 h-10 rounded-xl bg-purple-500/10 border border-purple-500/20 text-purple-500 flex items-center justify-center">
-                    <Database size={20} />
-                  </div>
-                  <h3 className="text-2xl font-bold tracking-tight">Isolated Database Tenancy</h3>
-                </div>
-                <p className="text-muted-foreground text-lg font-medium leading-relaxed">
-                  Every clinic gets a mathematically isolated PostgreSQL schema. Your patient records, inventory, and financial data are 100% private and protected by industry-leading encryption.
-                </p>
-               </div>
-               <div className="relative z-10 flex gap-4">
-                  <div className="flex flex-col items-center justify-center w-32 h-32 rounded-2xl bg-background border border-border shadow-sm">
-                     <ShieldCheck size={32} className="text-emerald-500 mb-2" />
-                     <span className="text-sm font-bold">HIPAA Ready</span>
-                  </div>
-                  <div className="flex flex-col items-center justify-center w-32 h-32 rounded-2xl bg-background border border-border shadow-sm">
-                     <Activity size={32} className="text-blue-500 mb-2" />
-                     <span className="text-sm font-bold">99.9% Uptime</span>
-                  </div>
-               </div>
-            </motion.div>
-
-          </motion.div>
         </section>
 
+        {/* ---------------------------------------------------------- features */}
+        <section id="features" aria-labelledby="features-title" className="scroll-mt-4">
+          <div className="mx-auto max-w-[1240px] px-6 py-24 sm:px-10 lg:py-32">
+            <SectionHead
+              index="03"
+              kicker="Everything in the box"
+              title={<span id="features-title">Every part of the practice, in one place.</span>}
+              lede="One system for the front desk, the doctors and the pharmacy. This is the complete list."
+            />
+            <div className="mt-16 grid gap-x-12 gap-y-14 sm:grid-cols-2 lg:mt-20 lg:grid-cols-3">
+              {FEATURE_GROUPS.map((g, gi) => (
+                <section key={g.title} aria-labelledby={`fg-${gi}`} className="border-t border-[var(--hp-ink)] pt-5">
+                  <div className="flex items-baseline gap-3">
+                    <span className={`${M} text-[11.5px] tabular-nums text-[var(--hp-muted)]`}>3.{gi + 1}</span>
+                    <h3 id={`fg-${gi}`} className="hp-display text-[25px] font-normal leading-tight text-[var(--hp-ink)]">
+                      {g.title}
+                    </h3>
+                  </div>
+                  <ul className="m-0 mt-4 list-none p-0">
+                    {g.items.map((it) => (
+                      <li key={it} className="border-b border-[var(--hp-line)] py-3 text-[15px] leading-snug text-[var(--hp-ink)]/85 last:border-b-0">
+                        {it}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ))}
+              <div className="flex flex-col justify-between border-t border-[var(--hp-ink)] bg-[var(--hp-paper-2)]/60 p-6 lg:col-span-2">
+                <p className="hp-display text-[22px] font-light leading-snug text-[var(--hp-ink)]">
+                  Built for Ayurvedic clinics in India first: rupees, April-to-March financial years, and kala and anupana on
+                  every prescription line.
+                </p>
+                <Link
+                  href="/signup"
+                  className="mt-8 inline-flex items-center gap-2 self-start text-[15px] font-medium text-[var(--hp-accent-ink)] underline decoration-[var(--hp-accent)]/40 underline-offset-[6px] hover:decoration-[var(--hp-accent-ink)]"
+                >
+                  Create your clinic <ArrowRight size={16} strokeWidth={1.75} aria-hidden="true" />
+                </Link>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* ---------------------------------------------------------- security */}
+        <section id="security" aria-labelledby="security-title" className="scroll-mt-4 bg-[var(--hp-paper-2)]">
+          <div className="mx-auto max-w-[1240px] px-6 py-24 sm:px-10 lg:py-32">
+            <SectionHead
+              index="04"
+              kicker="Security"
+              title={<span id="security-title">Patient records stay with the clinic that wrote them.</span>}
+              lede="What protects your clinic’s data, in plain words."
+            />
+            <dl className="mt-16 grid gap-x-12 sm:grid-cols-2 lg:mt-20">
+              {SECURITY.map(([t, d]) => (
+                <div key={t} className="grid gap-2 border-t border-[var(--hp-line)] py-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] lg:gap-6">
+                  <dt className="hp-display text-[20px] leading-snug text-[var(--hp-ink)]">{t}</dt>
+                  <dd className="m-0 text-[15px] leading-relaxed text-[var(--hp-muted)]">{d}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        </section>
       </main>
 
-      {/* Footer */}
-      <footer className="border-t border-border/50 pt-16 pb-8 bg-card/30 backdrop-blur-lg relative z-10">
-        <div className="max-w-7xl mx-auto px-6 flex flex-col md:flex-row justify-between items-center gap-6">
-          <div className="flex flex-col items-center md:items-start">
-            <span className="text-2xl font-black tracking-tighter mb-1">Vaidya OS</span>
-            <span className="text-[10px] font-bold text-muted-foreground tracking-widest uppercase">powered by weblystics</span>
+      {/* --------------------------------------------------------- closing + footer */}
+      <footer className="bg-[var(--hp-night)] text-[var(--hp-cream)]">
+        <div className="mx-auto max-w-[1240px] px-6 pb-12 pt-24 sm:px-10 lg:pt-32">
+          <div className="grid items-end gap-10 border-b border-[var(--hp-cream)]/12 pb-20 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
+            <h2 className="hp-display text-balance text-[40px] font-light leading-[1.04] tracking-[-0.02em] sm:text-[56px]">
+              Open your clinic on VaidyaOS.
+            </h2>
+            <div>
+              <p className="text-[17px] leading-relaxed text-[var(--hp-cream)]/65">
+                Create the clinic, add your doctors, front desk and pharmacist, and take the first appointment the same day.
+              </p>
+              <div className="mt-8 flex flex-wrap items-center gap-x-7 gap-y-4">
+                <Link
+                  href="/signup"
+                  className={`${primaryBtn} bg-[var(--hp-gold)] text-[var(--hp-ink)] hover:bg-[#f1c475] focus-visible:outline-[var(--hp-gold)]`}
+                >
+                  Create your clinic <ArrowRight size={17} strokeWidth={1.75} aria-hidden="true" />
+                </Link>
+                <Link
+                  href="/login"
+                  className="text-[15px] text-[var(--hp-cream)]/80 underline decoration-[var(--hp-cream)]/30 underline-offset-[6px] hover:text-[var(--hp-cream)] hover:decoration-[var(--hp-cream)]"
+                >
+                  Sign in
+                </Link>
+              </div>
+            </div>
           </div>
-          <div className="text-sm text-muted-foreground font-medium flex gap-6">
-            <Link href="#" className="hover:text-foreground transition-colors">Privacy Policy</Link>
-            <Link href="#" className="hover:text-foreground transition-colors">Terms of Service</Link>
-            <Link href="#" className="hover:text-foreground transition-colors">Contact</Link>
+
+          <div className="flex flex-col gap-8 pt-10 sm:flex-row sm:items-start sm:justify-between">
+            <div>
+              <span className="hp-display text-[22px]">VaidyaOS</span>
+              <p className={`${M} mt-2 text-[11px] uppercase tracking-[0.14em] text-[var(--hp-cream)]/45`}>Made by Weblystics</p>
+            </div>
+            <nav aria-label="Footer" className="grid grid-cols-2 gap-x-14 gap-y-2.5 text-[14px] text-[var(--hp-cream)]/65">
+              <a href="#workflow" className="hover:text-[var(--hp-cream)]">How it works</a>
+              <Link href="/login" className="hover:text-[var(--hp-cream)]">Sign in</Link>
+              <a href="#features" className="hover:text-[var(--hp-cream)]">Features</a>
+              <Link href="/signup" className="hover:text-[var(--hp-cream)]">Create your clinic</Link>
+              <a href="#security" className="hover:text-[var(--hp-cream)]">Security</a>
+            </nav>
           </div>
-          <div className="text-sm text-muted-foreground font-medium">
-            &copy; {new Date().getFullYear()} Weblystics. All rights reserved.
-          </div>
+          <p className={`${M} mt-12 text-[11px] text-[var(--hp-cream)]/40`}>© {year} Weblystics. Patients book through each clinic’s own page at /your-clinic/book.</p>
         </div>
       </footer>
     </div>

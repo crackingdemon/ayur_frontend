@@ -19,6 +19,8 @@ api.interceptors.request.use((config) => {
 
 /** Paths that answer 401 as a normal outcome (not "your session expired"). */
 const NO_REDIRECT_ON_401 = ['/auth/me', '/auth/login', '/auth/signup', '/auth/logout', '/auth/change-password'];
+/** Background checks run on every page (including public ones): failures are handled by the caller, never toasted. */
+const SILENT_PROBES = ['/auth/me'];
 
 api.interceptors.response.use(
   (response) => response,
@@ -38,6 +40,8 @@ api.interceptors.response.use(
         localStorage.removeItem(FACILITY_STORAGE_KEY);
         toast.error('You no longer have access to that branch. Showing all your branches.');
         window.location.reload();
+      } else if (SILENT_PROBES.some((p) => url.startsWith(p))) {
+        // e.g. the session check on the public homepage while the API is briefly down
       } else if (status && status >= 500) {
         toast.error('Server error. Please try again later.');
       } else if (error.message === 'Network Error') {
