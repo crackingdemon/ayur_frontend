@@ -32,7 +32,7 @@ export default function DashboardOverview() {
     cards.push({ title: "Patients", value: stats.totalPatients.toLocaleString("en-IN"), icon: Users, href: "/dashboard/patients" });
     if (stats.revenueToday !== null) cards.push({ title: "Collected today", value: formatMoney(stats.revenueToday), icon: IndianRupee, href: can("billing:read") ? "/dashboard/billing" : undefined, note: "Paid invoices" });
     cards.push({ title: "Prescriptions", value: stats.totalPrescriptions.toLocaleString("en-IN"), icon: FileText, href: "/dashboard/prescriptions" });
-    if (stats.newBookingRequests !== null) cards.push({ title: "Online requests", value: String(stats.newBookingRequests), icon: Inbox, href: "/dashboard/appointments", note: "Waiting to be booked" });
+    if (stats.newBookingRequests !== null) cards.push({ title: "Online requests", value: String(stats.newBookingRequests), icon: Inbox, href: "/dashboard/online-requests", note: "Waiting to be booked" });
     if (stats.lowStockItems !== null) cards.push({ title: "Low stock", value: String(stats.lowStockItems), icon: AlertCircle, href: "/dashboard/inventory", note: "Items below 20 units" });
   }
 

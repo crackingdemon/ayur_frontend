@@ -1,16 +1,18 @@
 "use client";
 
 import { ReactNode, useEffect } from "react";
-import { Activity, Calendar, LayoutDashboard, Package, Settings, Users, LogOut, Loader2, CreditCard, Pill, ScrollText } from "lucide-react";
+import { Activity, Calendar, Inbox, LayoutDashboard, Package, Settings, Users, LogOut, Loader2, CreditCard, Pill, ScrollText } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { useAuth, ROLE_LABELS, type Permission } from "@/contexts/AuthContext";
 import { apiErrorMessage } from "@/lib/api";
+import { useNewRequestCount } from "@/hooks/useNewRequestCount";
 
 const sidebarLinks: { name: string; href: string; icon: typeof LayoutDashboard; permission?: Permission }[] = [
   { name: "Overview", href: "/dashboard", icon: LayoutDashboard, permission: "dashboard:read" },
   { name: "Appointments", href: "/dashboard/appointments", icon: Calendar, permission: "appointment:read" },
+  { name: "Online Requests", href: "/dashboard/online-requests", icon: Inbox, permission: "booking-request:read" },
   { name: "Patients", href: "/dashboard/patients", icon: Users, permission: "patient:read" },
   { name: "Panchakarma", href: "/dashboard/panchakarma", icon: Activity, permission: "panchakarma:read" },
   { name: "Prescriptions", href: "/dashboard/prescriptions", icon: Pill, permission: "prescription:read" },
@@ -25,6 +27,7 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
   const router = useRouter();
   const { me, user, organization, role, facilities, activeFacilityId, setActiveFacility, switchOrganization, can, logout, isAuthenticated, isLoading } =
     useAuth();
+  const newRequests = useNewRequestCount(isAuthenticated && can("booking-request:read"));
 
   useEffect(() => {
     if (!isLoading && !isAuthenticated) router.push("/login");
@@ -123,6 +126,16 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
                 >
                   <link.icon size={18} />
                   <span>{link.name}</span>
+                  {link.href === "/dashboard/online-requests" && newRequests > 0 && (
+                    <span
+                      aria-label={`${newRequests} new`}
+                      className={`ml-auto min-w-5 px-1.5 py-0.5 rounded-full text-[11px] font-bold text-center tabular-nums ${
+                        isActive ? "bg-primary-foreground text-primary" : "bg-primary text-primary-foreground"
+                      }`}
+                    >
+                      {newRequests > 99 ? "99+" : newRequests}
+                    </span>
+                  )}
                 </div>
               </Link>
             );

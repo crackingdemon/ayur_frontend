@@ -17,6 +17,9 @@ import * as z from "zod";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 
+/** Appointment lengths offered (an online request may bring its own slot length). */
+const DURATION_CHOICES = [10, 15, 20, 30, 45, 60, 90, 120];
+
 const bookingSchema = z.object({
   patientId: z.string().optional(),
   name: z.string().optional(),
@@ -95,6 +98,8 @@ export default function NewAppointment() {
     if (q.get("date")) setValue("date", q.get("date")!);
     if (q.get("time")) setValue("time", q.get("time")!);
     if (q.get("facilityId")) setValue("facilityId", q.get("facilityId")!);
+    const minutes = Number(q.get("duration"));
+    if (Number.isInteger(minutes) && minutes >= 5 && minutes <= 480) setValue("duration", minutes);
     setValue("source", "online-request");
     setValue("reason", q.get("message") || "Online booking request");
   }, [setValue]);
@@ -420,10 +425,14 @@ export default function NewAppointment() {
                   {...register('duration')}
                   className="w-full px-4 py-2.5 bg-background border border-border rounded-lg focus:ring-2 focus:ring-primary/20 focus:border-primary text-sm font-medium outline-none appearance-none"
                 >
-                  <option value={15}>15 Minutes</option>
-                  <option value={30}>30 Minutes</option>
-                  <option value={45}>45 Minutes</option>
-                  <option value={60}>60 Minutes</option>
+                  {[...new Set([...DURATION_CHOICES, Number(durationVal)])]
+                    .filter((m) => Number.isInteger(m) && m > 0)
+                    .sort((a, b) => a - b)
+                    .map((m) => (
+                      <option key={m} value={m}>
+                        {m} Minutes
+                      </option>
+                    ))}
                 </select>
                 {errors.duration && <p className="text-red-500 text-xs">{errors.duration.message}</p>}
               </div>

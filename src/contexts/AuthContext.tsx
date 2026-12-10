@@ -49,6 +49,8 @@ export interface FacilitySummary {
   type?: string;
   address?: string | null;
   isPrimary?: boolean;
+  /** Listed on the public booking page. */
+  onlineBooking?: boolean;
 }
 
 /** Shape returned by /auth/me, /auth/login, /auth/signup, /auth/switch-organization. */

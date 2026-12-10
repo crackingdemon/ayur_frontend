@@ -44,6 +44,7 @@ const ACTION_GROUPS: { value: string; label: string }[] = [
   { value: "facility.", label: "Branches" },
   { value: "organization.", label: "Clinic settings" },
   { value: "booking-request.", label: "Online requests" },
+  { value: "online-booking.", label: "Online booking hours" },
 ];
 
 export default function AuditPage() {

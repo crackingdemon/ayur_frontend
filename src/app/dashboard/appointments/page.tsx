@@ -4,18 +4,18 @@ import { useState, useEffect, useMemo } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Calendar as CalendarIcon, Clock, Plus, LayoutGrid, List, AlignJustify, MoreVertical, ChevronLeft, ChevronRight, User, Loader2, CheckCircle, Inbox, UserCheck } from "lucide-react";
 import Link from "next/link";
-import useSWR from "swr";
 import { toast } from "sonner";
 import { DragDropContext, Droppable, Draggable, DropResult } from "@hello-pangea/dnd";
 import { useAppointmentsToday, useAppointmentsPaginated, reassignDoctor } from "@/hooks/useAppointments";
 import { useDoctors, doctorWorksAt } from "@/hooks/useDoctors";
 import { useAuth } from "@/contexts/AuthContext";
-import { api, apiErrorBody, apiErrorMessage } from "@/lib/api";
+import { useNewRequestCount } from "@/hooks/useNewRequestCount";
+import { apiErrorBody, apiErrorMessage } from "@/lib/api";
 import { addDaysToDateString, clinicMinutesOfDay, clinicNow, formatClinicDate, formatClinicTime, formatDateString } from "@/lib/clinicTime";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
-import { VISIT_TRANSITIONS, type Paginated, type Visit, type VisitStatus } from "@/types";
+import { VISIT_TRANSITIONS, type Visit, type VisitStatus } from "@/types";
 
 const STATUS_DOT: Record<string, string> = {
   Scheduled: "bg-zinc-400",
@@ -27,19 +27,6 @@ const STATUS_DOT: Record<string, string> = {
 
 /** Links always carry the visit id, so notes/prescriptions go to THIS visit. */
 const visitHref = (v: Visit, prescribe = false) => `/dashboard/patients/${v.patientId}${prescribe ? "/prescribe" : ""}?visit=${v.id}`;
-
-interface BookingRequest {
-  id: string;
-  name: string;
-  phone: string;
-  preferredDate: string | null;
-  preferredTime: string | null;
-  message: string | null;
-  status: string;
-  createdAt: string;
-  facilityId: string | null;
-  facility?: { id: string; name: string } | null;
-}
 
 export default function AppointmentsHub() {
   const { organization, user, role, me, can } = useAuth();
@@ -61,16 +48,12 @@ export default function AppointmentsHub() {
 
   const [actionsFor, setActionsFor] = useState<Visit | null>(null);
   const [reopenFor, setReopenFor] = useState<Visit | null>(null);
-  const [showInbox, setShowInbox] = useState(false);
 
   const canManage = can("appointment:status");
   const canClinical = can("emr:write");
   const isAssignedOrAdmin = (v: Visit) => role === "ADMIN" || v.doctorId === user?.id;
 
-  const requestQuery = useSWR<Paginated<BookingRequest>>(can("booking-request:read") ? "/booking-requests?status=New&limit=50" : null, (u: string) => api.get(u).then((r) => r.data), {
-    refreshInterval: 30000,
-  });
-  const newRequests = requestQuery.data?.data ?? [];
+  const newRequests = useNewRequestCount(can("booking-request:read"));
 
   const refreshAll = () => {
     mutate();
@@ -399,10 +382,10 @@ export default function AppointmentsHub() {
 
         <div className="flex items-center gap-3 w-full md:w-auto">
           {can("booking-request:read") && (
-            <button onClick={() => setShowInbox(true)} className="relative bg-card border border-border px-3 py-2 rounded-lg font-semibold text-sm flex items-center gap-2 hover:bg-muted cursor-pointer">
+            <Link href="/dashboard/online-requests" className="relative bg-card border border-border px-3 py-2 rounded-lg font-semibold text-sm flex items-center gap-2 hover:bg-muted">
               <Inbox size={16} /> Online requests
-              {newRequests.length > 0 && <span className="ml-1 px-1.5 py-0.5 rounded-full bg-primary text-primary-foreground text-xs">{newRequests.length}</span>}
-            </button>
+              {newRequests > 0 && <span className="ml-1 px-1.5 py-0.5 rounded-full bg-primary text-primary-foreground text-xs">{newRequests}</span>}
+            </Link>
           )}
           <div className="bg-card border border-border p-1 rounded-lg flex shadow-sm">
             {([["kanban", LayoutGrid, "Board"], ["timeline", List, "Timeline"], ["list", AlignJustify, "List"]] as const).map(([v, Icon, label]) => (
@@ -457,7 +440,6 @@ export default function AppointmentsHub() {
           }
         }}
       />
-      <RequestsInbox open={showInbox} onClose={() => setShowInbox(false)} requests={newRequests} onChanged={() => requestQuery.mutate()} canWrite={can("booking-request:write")} canBook={can("appointment:write")} tz={tz} />
     </div>
   );
 }
@@ -594,73 +576,6 @@ function ReopenModal({ visit, onClose, onConfirm }: { visit: Visit | null; onClo
     >
       <p className="text-sm text-muted-foreground mb-3">The record was locked when the visit was completed. Reopening is recorded in the audit log with your reason.</p>
       <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Reason (e.g. add lab result)" className="w-full px-3 py-2 bg-background border border-border rounded-lg text-sm" />
-    </Modal>
-  );
-}
-
-function RequestsInbox({
-  open,
-  onClose,
-  requests,
-  onChanged,
-  canWrite,
-  canBook,
-  tz,
-}: {
-  open: boolean;
-  onClose: () => void;
-  requests: BookingRequest[];
-  onChanged: () => void;
-  canWrite: boolean;
-  canBook: boolean;
-  tz: string;
-}) {
-  const dismiss = async (id: string) => {
-    try {
-      await api.patch(`/booking-requests/${id}`, { status: "Dismissed" });
-      toast.success("Request dismissed");
-      onChanged();
-    } catch (err) {
-      toast.error(apiErrorMessage(err, "Could not dismiss the request"));
-    }
-  };
-
-  return (
-    <Modal open={open} title="Online booking requests" onClose={onClose} width="lg">
-      {requests.length === 0 ? (
-        <p className="text-sm text-muted-foreground py-6 text-center">No new requests. Patients can request a visit from your public booking page.</p>
-      ) : (
-        <ul className="divide-y divide-border">
-          {requests.map((r) => {
-            const params = new URLSearchParams({ request: r.id, name: r.name, phone: r.phone });
-            if (r.preferredDate) params.set("date", r.preferredDate);
-            if (r.preferredTime) params.set("time", r.preferredTime);
-            if (r.facilityId) params.set("facilityId", r.facilityId);
-            if (r.message) params.set("message", r.message.slice(0, 200));
-            return (
-              <li key={r.id} className="py-3 flex items-start justify-between gap-4 text-sm">
-                <div>
-                  <p className="font-semibold">{r.name} · <span className="text-muted-foreground">{r.phone}</span></p>
-                  <p className="text-muted-foreground">
-                    Wants {r.preferredDate ? formatDateString(r.preferredDate, { day: "numeric", month: "short" }) : "any day"}
-                    {r.preferredTime ? ` at ${r.preferredTime}` : ""}{r.facility ? ` · ${r.facility.name}` : ""}
-                  </p>
-                  {r.message && <p className="mt-1">{r.message}</p>}
-                  <p className="text-xs text-muted-foreground mt-1">Received {formatClinicDate(r.createdAt, tz)}, {formatClinicTime(r.createdAt, tz)}</p>
-                </div>
-                <div className="flex gap-2 shrink-0">
-                  {canWrite && <Button size="sm" variant="outline" onClick={() => dismiss(r.id)}>Dismiss</Button>}
-                  {canBook && (
-                    <Link href={`/dashboard/appointments/new?${params}`}>
-                      <Button size="sm">Book</Button>
-                    </Link>
-                  )}
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-      )}
     </Modal>
   );
 }

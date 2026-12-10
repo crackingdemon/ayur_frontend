@@ -96,7 +96,14 @@ export default function SettingsPage() {
                 facilities.map((fac) => (
                   <div key={fac.id} className="p-4 sm:p-6 flex items-center justify-between gap-4 hover:bg-muted/30 transition-colors">
                     <div>
-                      <h4 className="font-bold text-lg">{fac.name}</h4>
+                      <h4 className="font-bold text-lg flex items-center gap-2">
+                        {fac.name}
+                        {fac.onlineBooking === false && (
+                          <Link href="/dashboard/online-requests" className="px-2 py-0.5 rounded-full bg-muted text-muted-foreground text-[11px] font-semibold hover:text-foreground">
+                            Hidden from booking page
+                          </Link>
+                        )}
+                      </h4>
                       <p className="text-sm text-muted-foreground">{[fac.type || "Clinic", fac.address].filter(Boolean).join(" • ")}</p>
                     </div>
                     <div className="flex items-center gap-2">
